@@ -1,0 +1,162 @@
+[
+  {
+    "institution_id": "SYN-0001",
+    "name": "Aurora Valley Institute of Technology",
+    "approved_intake": 300,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 4.2,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0002",
+    "name": "Bluebell Ridge Engineering College",
+    "approved_intake": 240,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 3.5,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0003",
+    "name": "Crescent Peak Polytechnic Institute",
+    "approved_intake": 180,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 2.8,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0004",
+    "name": "Dawnstar Technical Academy",
+    "approved_intake": 420,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 5.6,
+    "ter_paid": false
+  },
+  {
+    "institution_id": "SYN-0005",
+    "name": "Emerald Meadow College of Engineering",
+    "approved_intake": 360,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 4.9,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0006",
+    "name": "Falcon Crest Institute of Management",
+    "approved_intake": 120,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 3.1,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0007",
+    "name": "Goldleaf Horizon Engineering School",
+    "approved_intake": 480,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 6.4,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0008",
+    "name": "Harborview Institute of Applied Sciences",
+    "approved_intake": 240,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 3.8,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0009",
+    "name": "Ironwood Technical University Campus",
+    "approved_intake": 540,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 8.0,
+    "ter_paid": false
+  },
+  {
+    "institution_id": "SYN-0010",
+    "name": "Jade Spring College of Pharmacy",
+    "approved_intake": 120,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 2.9,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0011",
+    "name": "Kestrel Heights Engineering Institute",
+    "approved_intake": 300,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 4.5,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0012",
+    "name": "Larkspur Valley Polytechnic",
+    "approved_intake": 180,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 3.0,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0013",
+    "name": "Maplebrook Institute of Technology",
+    "approved_intake": 360,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 5.2,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0014",
+    "name": "Northwind College of Architecture",
+    "approved_intake": 120,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 2.7,
+    "ter_paid": false
+  },
+  {
+    "institution_id": "SYN-0015",
+    "name": "Oakridge Summit Engineering College",
+    "approved_intake": 420,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 6.1,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0016",
+    "name": "Pinecone Lake Technical Institute",
+    "approved_intake": 240,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 3.9,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0017",
+    "name": "Quartzite Hill College of Computing",
+    "approved_intake": 300,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 4.0,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0018",
+    "name": "Riverbend Institute of Engineering",
+    "approved_intake": 480,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 7.3,
+    "ter_paid": true
+  },
+  {
+    "institution_id": "SYN-0019",
+    "name": "Silvercrest Technical College",
+    "approved_intake": 180,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 3.4,
+    "ter_paid": false
+  },
+  {
+    "institution_id": "SYN-0020",
+    "name": "Timberline Valley Institute of Design",
+    "approved_intake": 240,
+    "previous_eoa_year": 2025,
+    "land_area_acres": 4.7,
+    "ter_paid": true
+  }
+]

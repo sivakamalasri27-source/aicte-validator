@@ -25,3 +25,17 @@ Upload a PDF to extract page-by-page text (automatically falling back to OCR for
 curl.exe -X POST "http://127.0.0.1:8000/extract" -F "file=@sample.pdf"
 ```
 You can also test it interactively via Swagger UI at `http://127.0.0.1:8000/docs`.
+
+## Task 3: Synthetic Data, Checklist & Mock AICTE Records
+
+Generate 20 synthetic institution applications (with seeded clean, flagged, and scanned cases) and the ground-truth `answers.csv`:
+
+```powershell
+python scripts/generate_synthetic_data.py
+```
+
+This reads `data/mock_aicte_records.json` and creates:
+- `data/synthetic_apps/SYN-0001/` through `SYN-0020/` containing up to 4 PDFs per institution (`affidavit.pdf`, `land_document.pdf`, `building_cert.pdf`, `fire_noc.pdf`)
+- `data/synthetic_apps/answers.csv` with ground-truth flags (`has_expired_doc`, `missing_doc_id`, `land_mismatch`, `name_mismatch`, `expected_status`, `scanned`)
+
+Regulatory placeholders for EoA validation are stored in `data/checklists/eoa_checklist.json`.

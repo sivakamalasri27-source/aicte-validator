@@ -1,0 +1,60 @@
+{
+  "note": "All numeric values and rules in this checklist are placeholders and must be replaced with exact values from the official AICTE Approval Process Handbook.",
+  "category": "EoA_existing_institution",
+  "required_documents": [
+    {
+      "id": "affidavit",
+      "display_name": "Notarized Affidavit",
+      "required_fields": [
+        "institution_name",
+        "institution_id",
+        "document_date",
+        "signatory"
+      ],
+      "rules": {
+        "must_be_signed": true,
+        "max_age_days": 365
+      }
+    },
+    {
+      "id": "land_document",
+      "display_name": "Land Ownership / Lease Document",
+      "required_fields": [
+        "institution_name",
+        "institution_id",
+        "document_date",
+        "land_area_acres"
+      ],
+      "rules": {
+        "min_land_acres": 2.5,
+        "must_match_aicte_record": true
+      }
+    },
+    {
+      "id": "building_completion_certificate",
+      "display_name": "Building Completion Certificate",
+      "required_fields": [
+        "institution_name",
+        "institution_id",
+        "document_date",
+        "built_up_area_sqm"
+      ],
+      "rules": {
+        "approved_by_competent_authority": true
+      }
+    },
+    {
+      "id": "fire_safety_noc",
+      "display_name": "Fire Safety No Objection Certificate (NOC)",
+      "required_fields": [
+        "institution_name",
+        "institution_id",
+        "document_date",
+        "valid_until"
+      ],
+      "rules": {
+        "check_expiry": true
+      }
+    }
+  ]
+}
