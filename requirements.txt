@@ -4,6 +4,7 @@ python-multipart
 pymupdf
 pytesseract
 pillow
+opencv-python-headless
 pandas
 streamlit
 pytest

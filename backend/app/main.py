@@ -1,10 +1,15 @@
 from pathlib import Path
+import re
 import uuid
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 
-from backend.app.config import UPLOAD_DIR
+from backend.app.config import SYNTHETIC_APPS_DIR, UPLOAD_DIR
 from backend.app.core.ocr import extract_text
+from backend.app.core.pipeline import extract_application
+
+# Pattern used to validate synthetic institution IDs and prevent path traversal
+INSTITUTION_ID_PATTERN = re.compile(r"^SYN-\d{4}$")
 
 # Initialize the FastAPI application
 app = FastAPI(
@@ -80,3 +85,27 @@ async def extract_pdf_text(file: UploadFile = File(...)):
         "pages": pages,
         "total_pages": len(pages),
     }
+
+
+# Extract structured fields for all documents in a synthetic application folder
+@app.get("/applications/{institution_id}/extract")
+def extract_application_fields(institution_id: str):
+    if not INSTITUTION_ID_PATTERN.fullmatch(institution_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid institution_id format. Expected pattern: SYN-XXXX (e.g., SYN-0001).",
+        )
+
+    app_folder = (SYNTHETIC_APPS_DIR / institution_id).resolve()
+    if app_folder.parent != SYNTHETIC_APPS_DIR.resolve() or not app_folder.is_dir():
+        raise HTTPException(
+            status_code=404,
+            detail=f"Application folder not found for institution '{institution_id}'.",
+        )
+
+    try:
+        return extract_application(app_folder)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc

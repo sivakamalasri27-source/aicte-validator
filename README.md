@@ -39,3 +39,47 @@ This reads `data/mock_aicte_records.json` and creates:
 - `data/synthetic_apps/answers.csv` with ground-truth flags (`has_expired_doc`, `missing_doc_id`, `land_mismatch`, `name_mismatch`, `expected_status`, `scanned`)
 
 Regulatory placeholders for EoA validation are stored in `data/checklists/eoa_checklist.json`.
+
+## Task 4: Field Extraction & Accuracy Evaluation
+
+1. Regenerate the synthetic dataset (including `data/synthetic_apps/extraction_truth.csv`):
+   ```powershell
+   python scripts/generate_synthetic_data.py
+   ```
+
+2. Run the field extraction evaluation across all 20 synthetic applications and save the report to `docs/extraction_results.md`:
+   ```powershell
+   python scripts/evaluate_extraction.py
+   ```
+
+3. Extract fields for a single institution via the API:
+   ```powershell
+   curl.exe "http://127.0.0.1:8000/applications/SYN-0001/extract"
+   ```
+
+## Task 4b: Noisy Dataset & Realistic Extraction Evaluation
+
+`scripts/generate_synthetic_data.py` also generates a separate noisy dataset in `data/synthetic_apps_noisy/` (with layout/label wording variations, headers/footers/stamps, and scan degradation) without altering the clean dataset.
+
+Evaluate either dataset:
+```powershell
+python scripts/evaluate_extraction.py --dataset clean
+python scripts/evaluate_extraction.py --dataset noisy
+```
+Results are saved to `docs/extraction_results_clean.md` and `docs/extraction_results_noisy.md`.
+
+## Task 4c: Improved Extractor, OCR Preprocessing & Holdout Evaluation
+
+1. Generate the held-out noisy dataset with a different seed (`--seed 7`) in `data/synthetic_apps_noisy_holdout/`:
+   ```powershell
+   python scripts/generate_synthetic_data.py --seed 7
+   ```
+
+2. Run evaluations on clean, noisy (tuned), and holdout sets:
+   ```powershell
+   python scripts/evaluate_extraction.py --dataset clean
+   python scripts/evaluate_extraction.py --dataset noisy --output docs/extraction_results_noisy_after.md
+   python scripts/evaluate_extraction.py --dataset holdout
+   ```
+
+Diagnosis and before/after comparisons are recorded in `docs/extraction_diagnosis.md` and `docs/extraction_improvement.md`.

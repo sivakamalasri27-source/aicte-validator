@@ -1,17 +1,22 @@
+import argparse
 import csv
 from datetime import date, timedelta
+import io
 import json
 from pathlib import Path
 import random
-import shutil
 
+from PIL import Image, ImageFilter
 import pymupdf
 
 # Project paths
 BASE_DIR = Path(__file__).resolve().parents[1]
 RECORDS_PATH = BASE_DIR / "data" / "mock_aicte_records.json"
 OUTPUT_DIR = BASE_DIR / "data" / "synthetic_apps"
+NOISY_OUTPUT_DIR = BASE_DIR / "data" / "synthetic_apps_noisy"
+HOLDOUT_OUTPUT_DIR = BASE_DIR / "data" / "synthetic_apps_noisy_holdout"
 ANSWERS_CSV_PATH = OUTPUT_DIR / "answers.csv"
+EXTRACTION_TRUTH_CSV_PATH = OUTPUT_DIR / "extraction_truth.csv"
 
 # Fixed seed and reference date for reproducible synthetic data
 RANDOM_SEED = 42
@@ -25,10 +30,25 @@ DOC_FILENAMES = {
     "fire_safety_noc": "fire_noc.pdf",
 }
 
+EXTRACTION_TRUTH_HEADER = [
+    "institution_id",
+    "document_id",
+    "institution_name",
+    "document_date",
+    "land_area_acres",
+    "valid_until",
+    "scanned",
+]
+
 
 def format_date(d: date) -> str:
     """Format a date as DD/MM/YYYY."""
     return d.strftime("%d/%m/%Y")
+
+
+def format_long_date(d: date) -> str:
+    """Format a date with written month name (e.g., 15 March 2027)."""
+    return f"{d.day} {d.strftime('%B %Y')}"
 
 
 def introduce_name_typo(name: str) -> str:
@@ -74,6 +94,132 @@ def create_pdf(lines: list[str], output_path: Path, scanned: bool = False) -> No
     img_doc = pymupdf.open()
     img_page = img_doc.new_page(width=rect.width, height=rect.height)
     img_page.insert_image(img_page.rect, pixmap=pix)
+    img_doc.save(output_path)
+    img_doc.close()
+
+
+def _apply_scan_degradation(
+    pix: pymupdf.Pixmap,
+    rng: random.Random,
+) -> bytes:
+    """Apply slight rotation, Gaussian blur, and speckle noise to a rendered page."""
+    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+
+    # Slight rotation up to +/- 2 degrees
+    angle = rng.uniform(-2.0, 2.0)
+    img = img.rotate(
+        angle,
+        resample=Image.BICUBIC,
+        expand=False,
+        fillcolor=(255, 255, 255),
+    )
+
+    # Light Gaussian blur to simulate optics/compression softness
+    img = img.filter(ImageFilter.GaussianBlur(radius=rng.uniform(0.5, 0.9)))
+
+    # Random salt-and-pepper speckle noise across ~0.8% of pixels
+    pixels = img.load()
+    width, height = img.size
+    num_speckles = int(width * height * 0.008)
+    for _ in range(num_speckles):
+        x = rng.randrange(width)
+        y = rng.randrange(height)
+        shade = 0 if rng.random() < 0.7 else 255
+        pixels[x, y] = (shade, shade, shade)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def create_noisy_pdf(
+    doc_id: str,
+    title: str,
+    field_pairs: list[tuple[str, str]],
+    extra_lines: list[str],
+    output_path: Path,
+    scanned: bool,
+    use_variant_layout: bool,
+    rng: random.Random,
+) -> None:
+    """Create a noisy PDF with optional layout variation, clutter, and scan degradation."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    rect = page.rect
+
+    # Add header clutter
+    page.insert_text(
+        (50, 32),
+        "AICTE EVALUATION COPY - SYNTHETIC TEST DOCUMENT (INTERNAL)",
+        fontsize=8,
+        fontname="helv",
+    )
+    page.draw_line((50, 40), (rect.width - 50, 40), width=0.5)
+
+    # Add a fake stamp box in the upper right
+    stamp_rect = pymupdf.Rect(rect.width - 185, 48, rect.width - 50, 82)
+    page.draw_rect(stamp_rect, width=1.0)
+    page.insert_text((rect.width - 178, 69), "CERTIFIED TRUE COPY", fontsize=9, fontname="helv")
+
+    # Document title
+    page.insert_text((55, 95), title, fontsize=13, fontname="helv")
+
+    y = 130
+    if use_variant_layout:
+        # Two-column table layout without colons between field label and value
+        col_x1 = 55
+        col_x2 = 250
+        row_height = 24
+        table_top = y - 16
+        for label, value in field_pairs:
+            page.draw_rect(
+                pymupdf.Rect(col_x1 - 5, y - 15, rect.width - 55, y + row_height - 15),
+                width=0.5,
+            )
+            page.draw_line((col_x2 - 8, y - 15), (col_x2 - 8, y + row_height - 15), width=0.5)
+            page.insert_text((col_x1, y), label, fontsize=10, fontname="helv")
+            page.insert_text((col_x2, y), value, fontsize=10, fontname="helv")
+            y += row_height
+        y += 14
+    else:
+        for label, value in field_pairs:
+            page.insert_text((60, y), f"{label}: {value}", fontsize=11, fontname="helv")
+            y += 22
+        y += 8
+
+    for line in extra_lines:
+        page.insert_text((60, y), line, fontsize=10, fontname="helv")
+        y += 18
+
+    # Add footer clutter and page number
+    page.draw_line((50, rect.height - 52), (rect.width - 50, rect.height - 52), width=0.5)
+    page.insert_text(
+        (50, rect.height - 36),
+        f"Generated Synthetic Record ({doc_id}) | Do Not Distribute",
+        fontsize=8,
+        fontname="helv",
+    )
+    page.insert_text(
+        (rect.width - 105, rect.height - 36),
+        "Page 1 of 1",
+        fontsize=8,
+        fontname="helv",
+    )
+
+    if not scanned:
+        doc.save(output_path)
+        doc.close()
+        return
+
+    # Render at lower DPI (100-150) and apply rotation, blur, and speckle noise
+    dpi = rng.randint(100, 150)
+    pix = page.get_pixmap(dpi=dpi, alpha=False)
+    doc.close()
+
+    degraded_png = _apply_scan_degradation(pix, rng)
+    img_doc = pymupdf.open()
+    img_page = img_doc.new_page(width=rect.width, height=rect.height)
+    img_page.insert_image(img_page.rect, stream=degraded_png)
     img_doc.save(output_path)
     img_doc.close()
 
@@ -159,8 +305,8 @@ def build_document_lines(
     record: dict,
     plan: dict,
     rng: random.Random,
-) -> list[str]:
-    """Generate realistic labelled text lines for a specific document."""
+) -> tuple[list[str], dict]:
+    """Generate realistic labelled text lines and exact ground-truth values for a document."""
     inst_id = record["institution_id"]
     inst_name = record["name"]
     if plan["name_mismatch"] and plan["name_mismatch_doc"] == doc_id:
@@ -168,9 +314,21 @@ def build_document_lines(
 
     # Pick a recent document date prior to REFERENCE_DATE
     doc_date = REFERENCE_DATE - timedelta(days=rng.randint(15, 240))
+    truth = {
+        "institution_id": inst_id,
+        "document_id": doc_id,
+        "institution_name": inst_name,
+        "document_date": doc_date.isoformat(),
+        "land_area_acres": "",
+        "valid_until": "",
+        "scanned": str(plan["scanned"]).lower(),
+        "approved_intake": record["approved_intake"],
+        "previous_eoa_year": record["previous_eoa_year"],
+        "built_up_sqm": None,
+    }
 
     if doc_id == "affidavit":
-        return [
+        lines = [
             "AFFIDAVIT FOR EXTENSION OF APPROVAL (EoA)",
             f"Institution Name: {inst_name}",
             f"Institution ID: {inst_id}",
@@ -180,6 +338,7 @@ def build_document_lines(
             "Signatory: Authorized Signatory (Synthetic Record)",
             "Declaration: Submitted for synthetic AICTE validation testing only.",
         ]
+        return lines, truth
 
     if doc_id == "land_document":
         land_area = record["land_area_acres"]
@@ -190,7 +349,8 @@ def build_document_lines(
             if land_area == record["land_area_acres"]:
                 land_area = round(land_area + 1.2, 1)
 
-        return [
+        truth["land_area_acres"] = str(land_area)
+        lines = [
             "LAND OWNERSHIP AND AREA CERTIFICATE",
             f"Institution Name: {inst_name}",
             f"Institution ID: {inst_id}",
@@ -198,10 +358,12 @@ def build_document_lines(
             f"Land Area: {land_area} acres",
             "Land Classification: Educational Campus Use (Synthetic Record)",
         ]
+        return lines, truth
 
     if doc_id == "building_completion_certificate":
         built_up_sqm = record["approved_intake"] * rng.randint(14, 20)
-        return [
+        truth["built_up_sqm"] = built_up_sqm
+        lines = [
             "BUILDING COMPLETION CERTIFICATE",
             f"Institution Name: {inst_name}",
             f"Institution ID: {inst_id}",
@@ -209,6 +371,7 @@ def build_document_lines(
             f"Built-up Area: {built_up_sqm} sqm",
             "Issuing Authority: District Town Planning Office (Synthetic)",
         ]
+        return lines, truth
 
     # fire_safety_noc
     if plan["has_expired_doc"]:
@@ -218,7 +381,8 @@ def build_document_lines(
         # Valid-until date strictly in the future relative to 09/12/2026
         valid_until = REFERENCE_DATE + timedelta(days=rng.randint(90, 540))
 
-    return [
+    truth["valid_until"] = valid_until.isoformat()
+    lines = [
         "FIRE SAFETY NO OBJECTION CERTIFICATE (NOC)",
         f"Institution Name: {inst_name}",
         f"Institution ID: {inst_id}",
@@ -226,36 +390,141 @@ def build_document_lines(
         f"Valid Until: {format_date(valid_until)}",
         "Issuing Authority: State Fire & Emergency Services (Synthetic)",
     ]
+    return lines, truth
 
 
-def main() -> None:
-    rng = random.Random(RANDOM_SEED)
-    records = json.loads(RECORDS_PATH.read_text(encoding="utf-8"))
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+def build_noisy_spec(
+    truth: dict,
+    use_variant_layout: bool,
+) -> tuple[str, list[tuple[str, str]], list[str]]:
+    """Convert a truth dict into title, field pairs, and extra lines for a noisy PDF."""
+    doc_id = truth["document_id"]
+    inst_name = truth["institution_name"]
+    inst_id = truth["institution_id"]
+    doc_date = date.fromisoformat(truth["document_date"])
 
-    # Remove previously generated SYN-* directories for clean reproducibility
-    for existing in OUTPUT_DIR.glob("SYN-*"):
+    doc_date_str = format_long_date(doc_date) if use_variant_layout else format_date(doc_date)
+    name_label = "Name of Institution" if use_variant_layout else "Institution Name"
+    id_label = "AICTE Ref. ID" if use_variant_layout else "Institution ID"
+    date_label = "Date of Issue" if use_variant_layout else "Document Date"
+
+    if doc_id == "affidavit":
+        pairs = [
+            (name_label, inst_name),
+            (id_label, inst_id),
+            (date_label, doc_date_str),
+            ("Approved Intake", str(truth["approved_intake"])),
+            ("Previous EoA Year", str(truth["previous_eoa_year"])),
+        ]
+        extra = [
+            "Signatory: Authorized Signatory (Synthetic Record)",
+            "Declaration: Submitted for synthetic AICTE validation testing only.",
+        ]
+        return "AFFIDAVIT FOR EXTENSION OF APPROVAL (EoA)", pairs, extra
+
+    if doc_id == "land_document":
+        land_label = "Area of Land (in acres)" if use_variant_layout else "Land Area"
+        land_val = (
+            truth["land_area_acres"]
+            if use_variant_layout
+            else f"{truth['land_area_acres']} acres"
+        )
+        pairs = [
+            (name_label, inst_name),
+            (id_label, inst_id),
+            (date_label, doc_date_str),
+            (land_label, land_val),
+        ]
+        extra = ["Land Classification: Educational Campus Use (Synthetic Record)"]
+        return "LAND OWNERSHIP AND AREA CERTIFICATE", pairs, extra
+
+    if doc_id == "building_completion_certificate":
+        pairs = [
+            (name_label, inst_name),
+            (id_label, inst_id),
+            (date_label, doc_date_str),
+            ("Built-up Area", f"{truth['built_up_sqm']} sqm"),
+        ]
+        extra = ["Issuing Authority: District Town Planning Office (Synthetic)"]
+        return "BUILDING COMPLETION CERTIFICATE", pairs, extra
+
+    # fire_safety_noc
+    valid_until = date.fromisoformat(truth["valid_until"])
+    valid_label = "Validity" if use_variant_layout else "Valid Until"
+    valid_val = (
+        f"up to {format_long_date(valid_until)}"
+        if use_variant_layout
+        else format_date(valid_until)
+    )
+    pairs = [
+        (name_label, inst_name),
+        (id_label, inst_id),
+        (date_label, doc_date_str),
+        (valid_label, valid_val),
+    ]
+    extra = ["Issuing Authority: State Fire & Emergency Services (Synthetic)"]
+    return "FIRE SAFETY NO OBJECTION CERTIFICATE (NOC)", pairs, extra
+
+
+def _clear_existing_pdfs(base_dir: Path) -> None:
+    """Remove previously generated PDFs inside SYN-* directories without deleting folders."""
+    for existing in base_dir.glob("SYN-*"):
         if existing.is_dir():
-            shutil.rmtree(existing)
+            for pdf_file in existing.glob("*.pdf"):
+                pdf_file.unlink()
 
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Generate clean, noisy, and held-out synthetic AICTE application datasets."
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=RANDOM_SEED,
+        help="Random seed (default: 42 generates clean + noisy; any other seed generates holdout only).",
+    )
+    return parser.parse_args()
+
+
+def _generate_truth_records(
+    records: list[dict],
+    rng: random.Random,
+    write_clean_pdfs: bool,
+) -> tuple[list[dict], list[list[str]], list[list[str]], int]:
+    """Build assignments and truth records, optionally writing clean PDFs."""
     assignments = assign_problems(records, rng)
     csv_rows: list[list[str]] = []
+    extraction_truth_rows: list[list[str]] = []
+    generated_docs: list[dict] = []
     pdf_count = 0
+
+    if write_clean_pdfs:
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        _clear_existing_pdfs(OUTPUT_DIR)
 
     for rec in records:
         inst_id = rec["institution_id"]
         plan = assignments[inst_id]
         app_dir = OUTPUT_DIR / inst_id
-        app_dir.mkdir(parents=True, exist_ok=True)
+        if write_clean_pdfs:
+            app_dir.mkdir(parents=True, exist_ok=True)
 
         for doc_id, filename in DOC_FILENAMES.items():
             # Skip creating the omitted document for missing-doc applications
             if plan["missing_doc_id"] == doc_id:
                 continue
 
-            lines = build_document_lines(doc_id, rec, plan, rng)
-            create_pdf(lines, app_dir / filename, scanned=plan["scanned"])
+            lines, truth = build_document_lines(doc_id, rec, plan, rng)
+            if write_clean_pdfs:
+                create_pdf(lines, app_dir / filename, scanned=plan["scanned"])
             pdf_count += 1
+            generated_docs.append(
+                {"truth": truth, "filename": filename, "scanned": plan["scanned"]}
+            )
+            extraction_truth_rows.append(
+                [truth[col] for col in EXTRACTION_TRUTH_HEADER]
+            )
 
         csv_rows.append(
             [
@@ -269,25 +538,101 @@ def main() -> None:
             ]
         )
 
-    with ANSWERS_CSV_PATH.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(
-            [
-                "institution_id",
-                "has_expired_doc",
-                "missing_doc_id",
-                "land_mismatch",
-                "name_mismatch",
-                "expected_status",
-                "scanned",
-            ]
-        )
-        writer.writerows(csv_rows)
+    return generated_docs, csv_rows, extraction_truth_rows, pdf_count
 
-    print(
-        f"Generated {pdf_count} PDFs across {len(records)} institutions "
-        f"and wrote ground truth to {ANSWERS_CSV_PATH}"
-    )
+
+def _write_noisy_dataset(
+    generated_docs: list[dict],
+    extraction_truth_rows: list[list[str]],
+    target_dir: Path,
+    seed: int,
+) -> int:
+    """Write a noisy dataset and its extraction_truth.csv into target_dir."""
+    noisy_rng = random.Random(seed)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    _clear_existing_pdfs(target_dir)
+
+    noisy_pdf_count = 0
+    for item in generated_docs:
+        truth = item["truth"]
+        inst_id = truth["institution_id"]
+        noisy_app_dir = target_dir / inst_id
+        noisy_app_dir.mkdir(parents=True, exist_ok=True)
+
+        # Perturb layout for roughly half of the documents
+        use_variant_layout = noisy_rng.random() < 0.5
+        title, pairs, extra = build_noisy_spec(truth, use_variant_layout)
+        create_noisy_pdf(
+            doc_id=truth["document_id"],
+            title=title,
+            field_pairs=pairs,
+            extra_lines=extra,
+            output_path=noisy_app_dir / item["filename"],
+            scanned=item["scanned"],
+            use_variant_layout=use_variant_layout,
+            rng=noisy_rng,
+        )
+        noisy_pdf_count += 1
+
+    truth_csv_path = target_dir / "extraction_truth.csv"
+    with truth_csv_path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(EXTRACTION_TRUTH_HEADER)
+        writer.writerows(extraction_truth_rows)
+
+    return noisy_pdf_count
+
+
+def main() -> None:
+    args = parse_args()
+    records = json.loads(RECORDS_PATH.read_text(encoding="utf-8"))
+    rng = random.Random(args.seed)
+
+    if args.seed == RANDOM_SEED:
+        # Default seed 42: generate clean dataset + seed-42 noisy dataset
+        generated_docs, csv_rows, extraction_truth_rows, pdf_count = (
+            _generate_truth_records(records, rng, write_clean_pdfs=True)
+        )
+
+        with ANSWERS_CSV_PATH.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(
+                [
+                    "institution_id",
+                    "has_expired_doc",
+                    "missing_doc_id",
+                    "land_mismatch",
+                    "name_mismatch",
+                    "expected_status",
+                    "scanned",
+                ]
+            )
+            writer.writerows(csv_rows)
+
+        with EXTRACTION_TRUTH_CSV_PATH.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(EXTRACTION_TRUTH_HEADER)
+            writer.writerows(extraction_truth_rows)
+
+        noisy_pdf_count = _write_noisy_dataset(
+            generated_docs, extraction_truth_rows, NOISY_OUTPUT_DIR, seed=args.seed
+        )
+        print(
+            f"Generated {pdf_count} clean PDFs in {OUTPUT_DIR} and "
+            f"{noisy_pdf_count} noisy PDFs in {NOISY_OUTPUT_DIR}."
+        )
+    else:
+        # Non-default seed (e.g., --seed 7): generate held-out noisy dataset only
+        generated_docs, _, extraction_truth_rows, _ = _generate_truth_records(
+            records, rng, write_clean_pdfs=False
+        )
+        holdout_count = _write_noisy_dataset(
+            generated_docs, extraction_truth_rows, HOLDOUT_OUTPUT_DIR, seed=args.seed
+        )
+        print(
+            f"Generated {holdout_count} holdout noisy PDFs (seed={args.seed}) "
+            f"in {HOLDOUT_OUTPUT_DIR}."
+        )
 
 
 if __name__ == "__main__":

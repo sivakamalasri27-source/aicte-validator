@@ -1,15 +1,147 @@
 from pathlib import Path
+import re
 
-import pymupdf
+import cv2
+import numpy as np
 from PIL import Image
+import pymupdf
 import pytesseract
 
-from backend.app.config import TESSERACT_CMD
+from backend.app.config import LABEL_VARIANTS, TESSERACT_CMD
 
 # Minimum number of non-whitespace characters needed to treat a page as digital text
 MIN_TEXT_CHARS = 20
 # Resolution used when rendering scanned PDF pages for OCR
 OCR_DPI = 200
+# Target minimum width (pixels) before upscaling low-DPI scans for OCR
+MIN_OCR_WIDTH = 1800
+
+
+def _estimate_skew_angle(gray: np.ndarray) -> float:
+    """Estimate small skew angle (-5 to +5 deg) by maximizing horizontal projection variance."""
+    _, w = gray.shape
+    scale = min(1.0, 600.0 / w)
+    small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+    # Invert binary so text/ink pixels are white (1) on black (0)
+    _, binary_inv = cv2.threshold(
+        small, 0, 1, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+    )
+    sh, sw = binary_inv.shape
+    center = (sw / 2.0, sh / 2.0)
+
+    best_angle = 0.0
+    best_score = -1.0
+
+    for angle_tenth in range(-50, 51, 2):  # -5.0 to +5.0 degrees in 0.2 deg steps
+        angle = angle_tenth / 10.0
+        matrix = cv2.getRotationMatrix2D(center, angle, 1.0)
+        rotated = cv2.warpAffine(
+            binary_inv,
+            matrix,
+            (sw, sh),
+            flags=cv2.INTER_NEAREST,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0,
+        )
+        row_sums = rotated.sum(axis=1, dtype=np.float64)
+        score = float(np.var(row_sums))
+        if score > best_score:
+            best_score = score
+            best_angle = angle
+
+    return best_angle
+
+
+def _remove_table_lines(binary: np.ndarray) -> np.ndarray:
+    """Remove long horizontal and vertical lines (e.g. table borders) from a binary page."""
+    inv = cv2.bitwise_not(binary)
+
+    horiz_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (80, 1))
+    vert_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 80))
+
+    horiz_lines = cv2.morphologyEx(inv, cv2.MORPH_OPEN, horiz_kernel)
+    vert_lines = cv2.morphologyEx(inv, cv2.MORPH_OPEN, vert_kernel)
+
+    lines_mask = cv2.bitwise_or(horiz_lines, vert_lines)
+    # Slightly dilate line mask so anti-aliased border edges are also cleared
+    lines_mask = cv2.dilate(lines_mask, np.ones((3, 3), np.uint8), iterations=1)
+
+    cleaned_inv = cv2.subtract(inv, lines_mask)
+    return cv2.bitwise_not(cleaned_inv)
+
+
+def _preprocess_for_ocr(image: Image.Image) -> Image.Image:
+    """Apply grayscale, denoise, upscale, deskew, Otsu thresholding, and border cleanup."""
+    gray = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2GRAY)
+
+    # 1. Remove single-pixel scan speckles before upscaling enlarges them
+    denoised = cv2.medianBlur(gray, 3)
+
+    # 2. Upscale small/low-DPI images so character strokes reach ~200-300 DPI equivalent
+    _, width = denoised.shape
+    if width < MIN_OCR_WIDTH:
+        scale = max(2.0, MIN_OCR_WIDTH / width)
+        denoised = cv2.resize(
+            denoised,
+            None,
+            fx=scale,
+            fy=scale,
+            interpolation=cv2.INTER_CUBIC,
+        )
+
+    # 3. Estimate and correct skew angle
+    angle = _estimate_skew_angle(denoised)
+    if abs(angle) > 0.1:
+        uh, uw = denoised.shape
+        matrix = cv2.getRotationMatrix2D((uw / 2.0, uh / 2.0), angle, 1.0)
+        denoised = cv2.warpAffine(
+            denoised,
+            matrix,
+            (uw, uh),
+            flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=255,
+        )
+
+    # 4. Lightly smooth post-warp artifacts, binarize with Otsu, and strip table borders
+    denoised = cv2.medianBlur(denoised, 3)
+    _, binary = cv2.threshold(
+        denoised, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
+    )
+    cleaned = _remove_table_lines(binary)
+    return Image.fromarray(cleaned)
+
+
+def _count_expected_labels(text: str) -> int:
+    """Count how many expected field label variants appear in OCR text."""
+    normalized = re.sub(r"\s+", " ", text.lower())
+    score = 0
+    for variants in LABEL_VARIANTS.values():
+        if any(variant.lower() in normalized for variant in variants):
+            score += 1
+    return score
+
+
+def _run_tesseract_with_psm_selection(image: Image.Image) -> str:
+    """Run Tesseract with psm 6 and psm 4, keeping the output that matches the most labels."""
+    candidates: list[tuple[int, int, str]] = []
+    for psm in (6, 4):
+        try:
+            text = pytesseract.image_to_string(image, config=f"--psm {psm}")
+        except (pytesseract.TesseractNotFoundError, FileNotFoundError) as exc:
+            raise RuntimeError(
+                f"Tesseract OCR is not installed or not found at '{TESSERACT_CMD}'. "
+                "Install Tesseract OCR or set the TESSERACT_CMD environment variable."
+            ) from exc
+
+        label_hits = _count_expected_labels(text)
+        char_count = len(text.strip())
+        candidates.append((label_hits, char_count, text))
+
+    # Pick the candidate with highest label count (tie-break by text length)
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return candidates[0][2]
 
 
 def extract_text(pdf_path: str | Path) -> list[dict]:
@@ -53,7 +185,7 @@ def extract_text(pdf_path: str | Path) -> list[dict]:
                 )
                 continue
 
-            # Fewer than 20 characters found: render page at 200 DPI and run OCR
+            # Fewer than 20 characters found: render page at 200 DPI, preprocess, and run OCR
             try:
                 pix = page.get_pixmap(dpi=OCR_DPI, alpha=False)
             except Exception as exc:
@@ -61,15 +193,9 @@ def extract_text(pdf_path: str | Path) -> list[dict]:
                     f"Unable to render page {page_num} of PDF '{path}': {exc}"
                 ) from exc
 
-            image = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-
-            try:
-                ocr_text = pytesseract.image_to_string(image)
-            except (pytesseract.TesseractNotFoundError, FileNotFoundError) as exc:
-                raise RuntimeError(
-                    f"Tesseract OCR is not installed or not found at '{TESSERACT_CMD}'. "
-                    "Install Tesseract OCR or set the TESSERACT_CMD environment variable."
-                ) from exc
+            raw_image = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            processed_image = _preprocess_for_ocr(raw_image)
+            ocr_text = _run_tesseract_with_psm_selection(processed_image)
 
             pages_output.append(
                 {
