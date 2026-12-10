@@ -1,11 +1,14 @@
+import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.config import RAG_CHUNKS_PATH
 from backend.app.main import app
 from backend.app.rag.explain import NOT_FOUND_MESSAGE, explain
 from backend.app.rag.ingest import chunk_pages
 from backend.app.rag.retriever import HandbookRetriever
 
 client = TestClient(app)
+HAS_HANDBOOK_INDEX = RAG_CHUNKS_PATH.is_file()
 
 
 def test_chunking_never_crosses_page_boundaries():
@@ -106,3 +109,48 @@ def test_rag_ask_rejects_empty_and_overlong_questions():
 
     resp_too_long = client.post("/rag/ask", json={"question": "a" * 501})
     assert resp_too_long.status_code == 400
+
+
+@pytest.mark.skipif(not HAS_HANDBOOK_INDEX, reason="Handbook index not built")
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Who won the cricket world cup?",
+        "What is the capital of France?",
+        "How do I bake a chocolate cake?",
+        "What is the price of petrol today?",
+        "Who is the prime minister of Japan?",
+    ],
+)
+def test_rag_out_of_scope_questions_return_not_found(question):
+    resp = client.post(
+        "/rag/ask",
+        json={"question": question, "mode": "extractive", "retriever": "hybrid"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["answer"] == NOT_FOUND_MESSAGE
+    assert data["citations"] == []
+
+
+@pytest.mark.skipif(not HAS_HANDBOOK_INDEX, reason="Handbook index not built")
+@pytest.mark.parametrize(
+    "question,expected_pages",
+    [
+        ("What documents are required to show ownership of land or building?", {72, 93}),
+        ("Can surplus land be used for other educational courses?", {103}),
+        ("What is the structure of the Anti Ragging Committee?", {78}),
+        ("What are the norms for Occupancy Certificate and Fire Safety Certificate?", {73}),
+        ("What is the minimum lease period required for land?", {72, 93}),
+    ],
+)
+def test_rag_in_scope_questions_return_expected_citation_pages(question, expected_pages):
+    resp = client.post(
+        "/rag/ask",
+        json={"question": question, "mode": "extractive", "retriever": "hybrid"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["answer"] != NOT_FOUND_MESSAGE
+    cited_pages = {c["page"] for c in data["citations"]}
+    assert cited_pages & expected_pages

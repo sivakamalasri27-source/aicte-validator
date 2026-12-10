@@ -1,12 +1,10 @@
 # RAG Retrieval & Abstention Evaluation Results
 
 - **Questions file:** `data/rag/eval_questions.csv` (35 total rows)
-- **Indexed chunks available:** 0
+- **Indexed chunks available:** 1035
 - **Skipped rows (empty `expected_page`):** 30
 - **Page-grounded questions evaluated:** 0
 - **Out-of-scope (`NONE`) questions evaluated:** 5
-
-> **Note:** No indexed handbook chunks found (`data/rag/chunks.jsonl` is missing or empty). Place the AICTE handbook PDF in `data/handbook/` and run `POST /rag/reindex` (or `ingest_handbook()`) first.
 
 ## Retriever Comparison
 

@@ -35,8 +35,24 @@ RAG_COLLECTION_NAME = "handbook"
 # Minimum retrieval score thresholds per method below which "Not found" is returned
 RAG_SCORE_THRESHOLDS: dict[str, float] = {
     "bm25": 0.25,
-    "vector": 0.30,
-    "hybrid": 0.015,
+    "vector": 0.42,
+}
+
+# Underlying dual-signal abstention thresholds (never gate on hybrid RRF score)
+RAG_MIN_VECTOR_SIMILARITY = 0.42
+RAG_MIN_KEYWORD_OVERLAP = 0.25
+
+# Stopwords and generic handbook terms excluded before checking keyword support
+RAG_STOPWORDS: set[str] = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
+    "for", "from", "how", "i", "in", "is", "it", "of", "on", "or", "shall",
+    "that", "the", "this", "to", "use", "used", "was", "were", "what", "when",
+    "where", "which", "who", "why", "will", "with", "you", "your",
+}
+
+RAG_GENERIC_WORDS: set[str] = {
+    "world", "required", "institution", "institutions", "aicte", "handbook",
+    "approval", "process", "technical", "education", "india", "today",
 }
 
 # Mapping from validation rule_id to handbook lookup query (advisory citations only)

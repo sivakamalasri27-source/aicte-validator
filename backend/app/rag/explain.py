@@ -1,14 +1,81 @@
 import os
+import re
 
 from dotenv import load_dotenv
 import httpx
 
-from backend.app.config import RAG_SCORE_THRESHOLDS
+from backend.app.config import (
+    RAG_GENERIC_WORDS,
+    RAG_MIN_KEYWORD_OVERLAP,
+    RAG_MIN_VECTOR_SIMILARITY,
+    RAG_SCORE_THRESHOLDS,
+    RAG_STOPWORDS,
+)
 from backend.app.rag.retriever import HandbookRetriever
 
 load_dotenv()
 
 NOT_FOUND_MESSAGE = "Not found in the handbook."
+
+
+def _keyword_overlap_fraction(question: str, chunk_text: str) -> float:
+    """
+    Compute the fraction of meaningful query terms present in `chunk_text`,
+    ignoring stopwords and configurable generic handbook words.
+    """
+    tokens = re.findall(r"[a-z0-9]+", question.lower())
+    content_terms = [
+        t
+        for t in tokens
+        if t not in RAG_STOPWORDS and t not in RAG_GENERIC_WORDS and len(t) > 1
+    ]
+    if not content_terms:
+        return 0.0
+
+    doc_tokens = set(re.findall(r"[a-z0-9]+", chunk_text.lower()))
+    matched = sum(1 for t in content_terms if t in doc_tokens)
+    return matched / len(content_terms)
+
+
+def _passes_relevance_gate(
+    question: str,
+    hits: list[dict],
+    retriever: str,
+    engine: HandbookRetriever,
+    score_threshold: float | None,
+) -> bool:
+    """
+    Decide whether retrieved passages are genuinely relevant.
+    For hybrid/vector, never gate on RRF score; gate on vector similarity + keyword support.
+    """
+    if not hits:
+        return False
+
+    if score_threshold is not None:
+        return hits[0]["score"] >= score_threshold
+
+    top_chunk = hits[0]
+
+    # Signal (a): Vector similarity must exceed calibrated minimum when vector index is used
+    if retriever in ("vector", "hybrid"):
+        if retriever == "vector":
+            top_vector_sim = top_chunk["score"]
+        else:
+            vec_top = engine.search_vector(question, k=1)
+            top_vector_sim = vec_top[0]["score"] if vec_top else 0.0
+
+        if top_vector_sim < RAG_MIN_VECTOR_SIMILARITY:
+            return False
+    elif retriever == "bm25":
+        if top_chunk["score"] < RAG_SCORE_THRESHOLDS.get("bm25", 0.0):
+            return False
+
+    # Signal (b): Meaningful query keyword support in the top retrieved chunk
+    overlap = _keyword_overlap_fraction(question, top_chunk["text"])
+    if overlap < RAG_MIN_KEYWORD_OVERLAP:
+        return False
+
+    return True
 
 
 def _build_snippet(text: str, max_len: int = 240) -> str:
@@ -81,13 +148,7 @@ def explain(
     engine = retriever_instance if retriever_instance is not None else HandbookRetriever()
     hits = engine.retrieve(question, k=k, retriever=retriever)
 
-    threshold = (
-        score_threshold
-        if score_threshold is not None
-        else RAG_SCORE_THRESHOLDS.get(retriever, 0.0)
-    )
-
-    if not hits or hits[0]["score"] < threshold:
+    if not _passes_relevance_gate(question, hits, retriever, engine, score_threshold):
         return {
             "answer": NOT_FOUND_MESSAGE,
             "citations": [],

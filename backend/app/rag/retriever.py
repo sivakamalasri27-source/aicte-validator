@@ -10,7 +10,6 @@ from backend.app.config import (
     RAG_CHROMA_DIR,
     RAG_CHUNKS_PATH,
     RAG_COLLECTION_NAME,
-    RAG_SCORE_THRESHOLDS,
 )
 
 
@@ -139,12 +138,6 @@ class HandbookRetriever:
         bm25_hits = self.search_bm25(query, k=pool_k)
         vector_hits = self.search_vector(query, k=pool_k)
 
-        # Guard against out-of-scope queries where neither keyword nor semantic score is relevant
-        vector_floor = RAG_SCORE_THRESHOLDS["vector"]
-        top_vec_score = vector_hits[0]["score"] if vector_hits else 0.0
-        if not bm25_hits and top_vec_score < vector_floor:
-            return []
-
         rrf_scores: dict[str, float] = {}
         hit_lookup: dict[str, dict] = {}
 
@@ -154,8 +147,6 @@ class HandbookRetriever:
             hit_lookup[cid] = item
 
         for rank, item in enumerate(vector_hits, start=1):
-            if item["score"] < 0.15:
-                continue
             cid = item["chunk_id"]
             rrf_scores[cid] = rrf_scores.get(cid, 0.0) + (1.0 / (rrf_k + rank))
             if cid not in hit_lookup:
