@@ -543,11 +543,12 @@ def _generate_truth_records(
 
 def _write_noisy_dataset(
     generated_docs: list[dict],
+    csv_rows: list[list[str]],
     extraction_truth_rows: list[list[str]],
     target_dir: Path,
     seed: int,
 ) -> int:
-    """Write a noisy dataset and its extraction_truth.csv into target_dir."""
+    """Write a noisy dataset, answers.csv, and extraction_truth.csv into target_dir."""
     noisy_rng = random.Random(seed)
     target_dir.mkdir(parents=True, exist_ok=True)
     _clear_existing_pdfs(target_dir)
@@ -573,6 +574,22 @@ def _write_noisy_dataset(
             rng=noisy_rng,
         )
         noisy_pdf_count += 1
+
+    answers_csv_path = target_dir / "answers.csv"
+    with answers_csv_path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(
+            [
+                "institution_id",
+                "has_expired_doc",
+                "missing_doc_id",
+                "land_mismatch",
+                "name_mismatch",
+                "expected_status",
+                "scanned",
+            ]
+        )
+        writer.writerows(csv_rows)
 
     truth_csv_path = target_dir / "extraction_truth.csv"
     with truth_csv_path.open("w", newline="", encoding="utf-8") as f:
@@ -615,7 +632,7 @@ def main() -> None:
             writer.writerows(extraction_truth_rows)
 
         noisy_pdf_count = _write_noisy_dataset(
-            generated_docs, extraction_truth_rows, NOISY_OUTPUT_DIR, seed=args.seed
+            generated_docs, csv_rows, extraction_truth_rows, NOISY_OUTPUT_DIR, seed=args.seed
         )
         print(
             f"Generated {pdf_count} clean PDFs in {OUTPUT_DIR} and "
@@ -623,11 +640,11 @@ def main() -> None:
         )
     else:
         # Non-default seed (e.g., --seed 7): generate held-out noisy dataset only
-        generated_docs, _, extraction_truth_rows, _ = _generate_truth_records(
+        generated_docs, csv_rows, extraction_truth_rows, _ = _generate_truth_records(
             records, rng, write_clean_pdfs=False
         )
         holdout_count = _write_noisy_dataset(
-            generated_docs, extraction_truth_rows, HOLDOUT_OUTPUT_DIR, seed=args.seed
+            generated_docs, csv_rows, extraction_truth_rows, HOLDOUT_OUTPUT_DIR, seed=args.seed
         )
         print(
             f"Generated {holdout_count} holdout noisy PDFs (seed={args.seed}) "

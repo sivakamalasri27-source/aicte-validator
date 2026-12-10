@@ -123,9 +123,33 @@ def _count_expected_labels(text: str) -> int:
     return score
 
 
-def _run_tesseract_with_psm_selection(image: Image.Image) -> str:
-    """Run Tesseract with psm 6 and psm 4, keeping the output that matches the most labels."""
-    candidates: list[tuple[int, int, str]] = []
+def _compute_mean_confidence(image: Image.Image, psm: int) -> float:
+    """Compute mean Tesseract word confidence (0-100) for the given page image and PSM."""
+    data = pytesseract.image_to_data(
+        image,
+        config=f"--psm {psm}",
+        output_type=pytesseract.Output.DICT,
+    )
+    confs: list[float] = []
+    texts = data.get("text", [])
+    raw_confs = data.get("conf", [])
+    for word, raw_conf in zip(texts, raw_confs):
+        if not str(word).strip():
+            continue
+        try:
+            val = float(raw_conf)
+        except (TypeError, ValueError):
+            continue
+        if val >= 0:
+            confs.append(val)
+    if not confs:
+        return 0.0
+    return round(sum(confs) / len(confs), 2)
+
+
+def _run_tesseract_with_psm_selection(image: Image.Image) -> tuple[str, float]:
+    """Run Tesseract with psm 6 and psm 4, returning (best_text, mean_confidence)."""
+    candidates: list[tuple[int, int, int, str]] = []
     for psm in (6, 4):
         try:
             text = pytesseract.image_to_string(image, config=f"--psm {psm}")
@@ -137,11 +161,13 @@ def _run_tesseract_with_psm_selection(image: Image.Image) -> str:
 
         label_hits = _count_expected_labels(text)
         char_count = len(text.strip())
-        candidates.append((label_hits, char_count, text))
+        candidates.append((label_hits, char_count, psm, text))
 
     # Pick the candidate with highest label count (tie-break by text length)
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    return candidates[0][2]
+    _, _, best_psm, best_text = candidates[0]
+    confidence = _compute_mean_confidence(image, best_psm)
+    return best_text, confidence
 
 
 def extract_text(pdf_path: str | Path) -> list[dict]:
@@ -181,6 +207,7 @@ def extract_text(pdf_path: str | Path) -> list[dict]:
                         "page": page_num,
                         "text": text.strip(),
                         "method": "text",
+                        "confidence": None,
                     }
                 )
                 continue
@@ -195,13 +222,14 @@ def extract_text(pdf_path: str | Path) -> list[dict]:
 
             raw_image = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
             processed_image = _preprocess_for_ocr(raw_image)
-            ocr_text = _run_tesseract_with_psm_selection(processed_image)
+            ocr_text, confidence = _run_tesseract_with_psm_selection(processed_image)
 
             pages_output.append(
                 {
                     "page": page_num,
                     "text": ocr_text.strip(),
                     "method": "ocr",
+                    "confidence": confidence,
                 }
             )
     finally:

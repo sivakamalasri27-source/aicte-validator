@@ -83,3 +83,18 @@ Results are saved to `docs/extraction_results_clean.md` and `docs/extraction_res
    ```
 
 Diagnosis and before/after comparisons are recorded in `docs/extraction_diagnosis.md` and `docs/extraction_improvement.md`.
+
+## Task 5: Validation Engine & Audit Trail
+
+1. Validate an application via the API (appends an audit entry to `data/audit/audit_log.jsonl`):
+   ```powershell
+   curl.exe "http://127.0.0.1:8000/applications/SYN-0001/validate?dataset=clean&reference_date=2026-12-10"
+   ```
+
+2. Run validation evaluation across all 20 applications on each dataset:
+   ```powershell
+   python scripts/evaluate_validation.py --dataset clean
+   python scripts/evaluate_validation.py --dataset noisy
+   python scripts/evaluate_validation.py --dataset holdout
+   ```
+   Reports are saved to `docs/validation_results_clean.md`, `docs/validation_results_noisy.md`, and `docs/validation_results_holdout.md`.

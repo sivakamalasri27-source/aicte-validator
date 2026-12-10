@@ -1,0 +1,123 @@
+from datetime import date
+import json
+from pathlib import Path
+
+from backend.app.config import CHECKLIST_PATH, MOCK_RECORDS_PATH, OCR_CONFIDENCE_THRESHOLD
+from backend.app.core.pipeline import extract_application
+from backend.app.schemas import Finding
+from backend.app.validation.rules import (
+    check_expired_document,
+    check_expiring_soon,
+    check_id_inconsistent,
+    check_land_area_mismatch,
+    check_land_below_minimum,
+    check_low_confidence_extraction,
+    check_missing_document,
+    check_name_inconsistent,
+    check_suspicious_land_value,
+)
+
+ALL_RULES_APPLIED = [
+    "MISSING_DOCUMENT",
+    "EXPIRED_DOCUMENT",
+    "EXPIRING_SOON",
+    "SUSPICIOUS_VALUE",
+    "LAND_AREA_MISMATCH",
+    "LAND_BELOW_MINIMUM",
+    "NAME_INCONSISTENT",
+    "ID_INCONSISTENT",
+    "LOW_CONFIDENCE_EXTRACTION",
+]
+
+
+def load_checklist(checklist_path: Path = CHECKLIST_PATH) -> dict:
+    """Load the EoA regulatory checklist JSON."""
+    return json.loads(Path(checklist_path).read_text(encoding="utf-8"))
+
+
+def load_mock_records(records_path: Path = MOCK_RECORDS_PATH) -> dict[str, dict]:
+    """Load mock AICTE institution records keyed by institution_id."""
+    records = json.loads(Path(records_path).read_text(encoding="utf-8"))
+    return {rec["institution_id"]: rec for rec in records}
+
+
+def determine_overall_status(findings: list[Finding]) -> str:
+    """Compute overall_status: manual_review_required > flagged > clear."""
+    if any(f.status == "manual_review_required" for f in findings):
+        return "manual_review_required"
+    if any(f.severity in ("warning", "critical") or f.status == "flagged" for f in findings):
+        return "flagged"
+    return "clear"
+
+
+def run_validation_rules(
+    extracted_app: dict,
+    checklist: dict,
+    mock_record: dict | None,
+    reference_date: date | None = None,
+    ocr_confidence_threshold: float = OCR_CONFIDENCE_THRESHOLD,
+) -> dict:
+    """Evaluate all checklist-driven validation rules on an extracted application dict."""
+    ref_date = reference_date or date.today()
+    documents = extracted_app.get("documents", {})
+    findings: list[Finding] = []
+
+    for doc_cfg in checklist.get("required_documents", []):
+        doc_id = doc_cfg["id"]
+        doc_data = documents.get(doc_id)
+
+        missing_finding = check_missing_document(doc_cfg, doc_data)
+        if missing_finding:
+            findings.append(missing_finding)
+            continue
+
+        for finding in (
+            check_expired_document(doc_cfg, doc_data, ref_date),
+            check_expiring_soon(doc_cfg, doc_data, ref_date),
+            check_suspicious_land_value(doc_cfg, doc_data, mock_record),
+            check_land_area_mismatch(doc_cfg, doc_data, mock_record),
+            check_land_below_minimum(doc_cfg, doc_data),
+        ):
+            if finding:
+                findings.append(finding)
+
+        findings.extend(
+            check_low_confidence_extraction(doc_cfg, doc_data, ocr_confidence_threshold)
+        )
+
+    findings.extend(check_name_inconsistent(extracted_app, mock_record, checklist))
+    findings.extend(check_id_inconsistent(extracted_app, checklist))
+
+    severity_summary = {"info": 0, "warning": 0, "critical": 0}
+    for f in findings:
+        severity_summary[f.severity] += 1
+
+    return {
+        "institution_id": extracted_app.get("institution_id"),
+        "overall_status": determine_overall_status(findings),
+        "findings": [f.model_dump() for f in findings],
+        "severity_summary": severity_summary,
+        "reference_date": ref_date.isoformat(),
+    }
+
+
+def validate_application(
+    institution_id: str,
+    dataset_dir: str | Path,
+    reference_date: date | None = None,
+    ocr_confidence_threshold: float = OCR_CONFIDENCE_THRESHOLD,
+) -> dict:
+    """Extract and validate an institution's application folder against checklist & mock records."""
+    app_folder = Path(dataset_dir) / institution_id
+    extracted_app = extract_application(app_folder)
+    checklist = load_checklist()
+    mock_records = load_mock_records()
+    mock_record = mock_records.get(institution_id)
+
+    return run_validation_rules(
+        extracted_app=extracted_app,
+        checklist=checklist,
+        mock_record=mock_record,
+        reference_date=reference_date,
+        ocr_confidence_threshold=ocr_confidence_threshold,
+    )

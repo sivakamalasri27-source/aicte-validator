@@ -43,11 +43,21 @@ def extract_application(folder_path: str | Path) -> dict:
         else:
             ocr_method = "mixed"
 
+        # Compute minimum OCR confidence across OCR pages (None for purely digital PDFs)
+        confidences = [
+            page["confidence"]
+            for page in pages
+            if page.get("confidence") is not None
+        ]
+        ocr_confidence = min(confidences) if confidences else None
+
         documents[doc_id] = {
             "document_id": doc_id,
             "status": "extracted",
             "filename": filename,
             "ocr_method": ocr_method,
+            "ocr_confidence": ocr_confidence,
+            "page_count": len(pages),
             "fields": fields,
         }
 
