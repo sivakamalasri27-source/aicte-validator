@@ -25,6 +25,33 @@ AUDIT_LOG_PATH = BASE_DIR / "data" / "audit" / "audit_log.jsonl"
 # Default OCR confidence threshold (0-100) below which manual review is flagged
 OCR_CONFIDENCE_THRESHOLD = 70.0
 
+# RAG handbook paths and retrieval settings
+HANDBOOK_DIR = BASE_DIR / "data" / "handbook"
+RAG_DIR = BASE_DIR / "data" / "rag"
+RAG_CHUNKS_PATH = RAG_DIR / "chunks.jsonl"
+RAG_CHROMA_DIR = RAG_DIR / "chroma"
+RAG_COLLECTION_NAME = "handbook"
+
+# Minimum retrieval score thresholds per method below which "Not found" is returned
+RAG_SCORE_THRESHOLDS: dict[str, float] = {
+    "bm25": 0.25,
+    "vector": 0.30,
+    "hybrid": 0.015,
+}
+
+# Mapping from validation rule_id to handbook lookup query (advisory citations only)
+RULE_HANDBOOK_QUERIES: dict[str, str] = {
+    "MISSING_DOCUMENT": "required documents for extension of approval affidavit land building fire safety",
+    "EXPIRED_DOCUMENT": "fire safety NOC validity expiry renewal requirement",
+    "EXPIRING_SOON": "fire safety NOC renewal before expiry date",
+    "LAND_AREA_MISMATCH": "land area requirement and land document verification",
+    "LAND_BELOW_MINIMUM": "minimum land requirement for institution",
+    "NAME_INCONSISTENT": "institution name change or consistency in application documents",
+    "ID_INCONSISTENT": "AICTE permanent institution ID consistency",
+    "LOW_CONFIDENCE_EXTRACTION": "document legibility scanned copy verification requirements",
+    "SUSPICIOUS_VALUE": "land area verification and norms",
+}
+
 # Path to the Tesseract OCR executable (can be overridden via TESSERACT_CMD env var)
 TESSERACT_CMD = os.getenv(
     "TESSERACT_CMD",

@@ -1,9 +1,17 @@
 from datetime import date
+from functools import lru_cache
 import json
 from pathlib import Path
 
-from backend.app.config import CHECKLIST_PATH, MOCK_RECORDS_PATH, OCR_CONFIDENCE_THRESHOLD
+from backend.app.config import (
+    CHECKLIST_PATH,
+    MOCK_RECORDS_PATH,
+    OCR_CONFIDENCE_THRESHOLD,
+    RAG_CHUNKS_PATH,
+    RULE_HANDBOOK_QUERIES,
+)
 from backend.app.core.pipeline import extract_application
+from backend.app.rag.explain import explain
 from backend.app.schemas import Finding
 from backend.app.validation.rules import (
     check_expired_document,
@@ -39,6 +47,44 @@ def load_mock_records(records_path: Path = MOCK_RECORDS_PATH) -> dict[str, dict]
     """Load mock AICTE institution records keyed by institution_id."""
     records = json.loads(Path(records_path).read_text(encoding="utf-8"))
     return {rec["institution_id"]: rec for rec in records}
+
+
+@lru_cache(maxsize=64)
+def _cached_handbook_lookup(rule_id: str, chunks_mtime: float) -> str | None:
+    """Cached lookup returning an advisory handbook citation string for a rule_id."""
+    query = RULE_HANDBOOK_QUERIES.get(rule_id)
+    if not query or chunks_mtime <= 0.0:
+        return None
+    try:
+        res = explain(query, k=1, mode="extractive", retriever="hybrid")
+    except Exception:
+        return None
+    citations = res.get("citations") or []
+    if not citations:
+        return None
+    top = citations[0]
+    return (
+        f"Suggested reference, verify against the handbook — "
+        f"Page {top['page']} ({top['source']}): {top['snippet']}"
+    )
+
+
+def clear_handbook_cache() -> None:
+    """Clear cached rule-to-handbook lookups after re-indexing."""
+    _cached_handbook_lookup.cache_clear()
+
+
+def _attach_handbook_references(findings: list[Finding]) -> None:
+    """Populate handbook_reference on findings when a handbook index is available."""
+    chunks_mtime = (
+        RAG_CHUNKS_PATH.stat().st_mtime if RAG_CHUNKS_PATH.is_file() else 0.0
+    )
+    if chunks_mtime <= 0.0:
+        return
+    for finding in findings:
+        finding.handbook_reference = _cached_handbook_lookup(
+            finding.rule_id, chunks_mtime
+        )
 
 
 def determine_overall_status(findings: list[Finding]) -> str:
@@ -87,6 +133,7 @@ def run_validation_rules(
 
     findings.extend(check_name_inconsistent(extracted_app, mock_record, checklist))
     findings.extend(check_id_inconsistent(extracted_app, checklist))
+    _attach_handbook_references(findings)
 
     severity_summary = {"info": 0, "warning": 0, "critical": 0}
     for f in findings:

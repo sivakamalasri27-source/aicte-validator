@@ -98,3 +98,25 @@ Diagnosis and before/after comparisons are recorded in `docs/extraction_diagnosi
    python scripts/evaluate_validation.py --dataset holdout
    ```
    Reports are saved to `docs/validation_results_clean.md`, `docs/validation_results_noisy.md`, and `docs/validation_results_holdout.md`.
+
+## Task 6: Handbook RAG (Citations & Rule Explanations)
+
+1. Place the AICTE Approval Process Handbook PDF inside `data/handbook/`.
+2. Copy `.env.example` to `.env` if you want optional `"llm"` answering mode (set `GEMINI_API_KEY` or `GROQ_API_KEY`; default `"extractive"` mode needs no API key).
+3. Index the handbook (either via API or Python):
+   ```powershell
+   curl.exe -X POST "http://127.0.0.1:8000/rag/reindex"
+   ```
+   Or directly via Python:
+   ```powershell
+   python -c "from backend.app.rag.ingest import ingest_handbook; print(ingest_handbook())"
+   ```
+4. Query the handbook via `POST /rag/ask`:
+   ```powershell
+   curl.exe -X POST "http://127.0.0.1:8000/rag/ask" -H "Content-Type: application/json" -d "{\"question\":\"What is the minimum land requirement?\",\"mode\":\"extractive\",\"retriever\":\"hybrid\"}"
+   ```
+5. Fill in `expected_page` values in `data/rag/eval_questions.csv` and run retrieval evaluation:
+   ```powershell
+   python scripts/evaluate_rag.py
+   ```
+   Results are saved to `docs/rag_results.md`.

@@ -26,3 +26,11 @@ class Finding(BaseModel):
     evidence: Evidence
     rule_reference: str
     handbook_reference: str | None = None
+
+
+class RagAskRequest(BaseModel):
+    """Request payload for POST /rag/ask."""
+
+    question: str
+    mode: Literal["extractive", "llm"] = "extractive"
+    retriever: Literal["bm25", "vector", "hybrid"] = "hybrid"

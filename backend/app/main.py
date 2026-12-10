@@ -9,7 +9,14 @@ from backend.app.audit.logger import log_validation_run
 from backend.app.config import DATASET_DIRS, SYNTHETIC_APPS_DIR, UPLOAD_DIR
 from backend.app.core.ocr import extract_text
 from backend.app.core.pipeline import extract_application
-from backend.app.validation.engine import ALL_RULES_APPLIED, validate_application
+from backend.app.rag.explain import explain
+from backend.app.rag.ingest import ingest_handbook
+from backend.app.schemas import RagAskRequest
+from backend.app.validation.engine import (
+    ALL_RULES_APPLIED,
+    clear_handbook_cache,
+    validate_application,
+)
 
 # Pattern used to validate synthetic institution IDs and prevent path traversal
 INSTITUTION_ID_PATTERN = re.compile(r"^SYN-\d{4}$")
@@ -177,3 +184,41 @@ def validate_institution_application(
     )
 
     return result
+
+
+# Ask a regulatory question against the indexed AICTE handbook
+@app.post("/rag/ask")
+def ask_handbook(payload: RagAskRequest):
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(
+            status_code=400,
+            detail="Question must not be empty.",
+        )
+    if len(question) > 500:
+        raise HTTPException(
+            status_code=400,
+            detail="Question exceeds maximum length of 500 characters.",
+        )
+
+    try:
+        return explain(
+            question=question,
+            mode=payload.mode,
+            retriever=payload.retriever,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+# Re-ingest handbook PDFs from data/handbook/ and rebuild search indexes
+@app.post("/rag/reindex")
+def reindex_handbook():
+    try:
+        summary = ingest_handbook()
+        clear_handbook_cache()
+        return summary
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc

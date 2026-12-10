@@ -9,3 +9,6 @@ pandas
 streamlit
 pytest
 httpx
+chromadb
+rank-bm25
+python-dotenv
