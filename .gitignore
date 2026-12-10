@@ -6,3 +6,7 @@ data/synthetic_apps/**/*.pdf
 data/audit/*.jsonl
 
 data/synthetic_apps*/**/*.pdf
+
+data/handbook/*.pdf
+
+data/handbook/*.pdf
