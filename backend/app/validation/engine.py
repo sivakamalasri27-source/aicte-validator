@@ -3,6 +3,7 @@ from functools import lru_cache
 import json
 from pathlib import Path
 
+from backend.app.alerts.alerts import generate_alerts_from_validation
 from backend.app.config import (
     CHECKLIST_PATH,
     MOCK_RECORDS_PATH,
@@ -202,7 +203,7 @@ def validate_application(
                 ocr_confidence_threshold=ocr_confidence_threshold,
             )
 
-    return run_validation_rules(
+    result = run_validation_rules(
         extracted_app=extracted_app,
         checklist=checklist,
         mock_record=mock_record,
@@ -210,3 +211,5 @@ def validate_application(
         ocr_confidence_threshold=ocr_confidence_threshold,
         verification_results=verification_results,
     )
+    generate_alerts_from_validation(result)
+    return result

@@ -24,6 +24,7 @@ MOCK_AUTHORITY_REGISTRY_PATH = BASE_DIR / "data" / "mock_authority_registry.json
 MOCK_AUTHORITY_TRUTH_PATH = BASE_DIR / "data" / "mock_authority_registry_truth.csv"
 AUDIT_LOG_PATH = BASE_DIR / "data" / "audit" / "audit_log.jsonl"
 ALERTS_LOG_PATH = BASE_DIR / "data" / "alerts" / "alerts.jsonl"
+REVIEWS_LOG_PATH = BASE_DIR / "data" / "reviews" / "reviews.jsonl"
 
 # Mock authority simulation defaults (seed, outage rate, artificial delay)
 MOCK_AUTHORITY_SEED = 42

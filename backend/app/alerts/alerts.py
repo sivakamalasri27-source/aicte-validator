@@ -3,7 +3,9 @@ import json
 from pathlib import Path
 import uuid
 
-from backend.app.config import ALERTS_LOG_PATH
+from backend.app import config
+
+ALERTS_LOG_PATH = config.ALERTS_LOG_PATH
 
 # Map validation rule IDs to alert types
 RULE_TO_ALERT_TYPE = {
@@ -21,9 +23,13 @@ RULE_TO_ALERT_TYPE = {
 }
 
 
-def _load_alerts(alerts_path: Path = ALERTS_LOG_PATH) -> list[dict]:
+def _resolve_alerts_path(alerts_path: Path | None) -> Path:
+    return Path(alerts_path) if alerts_path is not None else Path(ALERTS_LOG_PATH)
+
+
+def _load_alerts(alerts_path: Path | None = None) -> list[dict]:
     """Read all stored alerts from alerts.jsonl."""
-    path = Path(alerts_path)
+    path = _resolve_alerts_path(alerts_path)
     if not path.is_file():
         return []
     alerts: list[dict] = []
@@ -35,9 +41,9 @@ def _load_alerts(alerts_path: Path = ALERTS_LOG_PATH) -> list[dict]:
     return alerts
 
 
-def _save_alerts(alerts: list[dict], alerts_path: Path = ALERTS_LOG_PATH) -> None:
+def _save_alerts(alerts: list[dict], alerts_path: Path | None = None) -> None:
     """Rewrite alerts.jsonl cleanly."""
-    path = Path(alerts_path)
+    path = _resolve_alerts_path(alerts_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         for alert in alerts:
@@ -55,15 +61,14 @@ def _resolve_alert_type(finding: dict) -> str | None:
     return RULE_TO_ALERT_TYPE.get(rule_id)
 
 
-def generate_alerts_from_validation(
-    validation_result: dict,
-    alerts_path: Path = ALERTS_LOG_PATH,
+def _append_deduped_alerts(
+    candidates: list[dict],
+    alerts_path: Path | None = None,
 ) -> list[dict]:
-    """
-    Generate and store open alerts from a validation result, suppressing
-    duplicate open alerts for the same (institution_id, type, document_id).
-    """
-    institution_id = validation_result.get("institution_id", "")
+    """Store candidate alerts, skipping duplicate open alerts for (institution_id, type, document_id)."""
+    if not candidates:
+        return []
+
     existing = _load_alerts(alerts_path)
     open_keys = {
         (a.get("institution_id"), a.get("type"), a.get("document_id"))
@@ -72,23 +77,22 @@ def generate_alerts_from_validation(
     }
 
     created: list[dict] = []
-    for finding in validation_result.get("findings", []):
-        alert_type = _resolve_alert_type(finding)
-        if not alert_type:
-            continue
-
-        doc_id = finding.get("document_id")
-        dedup_key = (institution_id, alert_type, doc_id)
+    for cand in candidates:
+        dedup_key = (
+            cand.get("institution_id"),
+            cand.get("type"),
+            cand.get("document_id"),
+        )
         if dedup_key in open_keys:
             continue
 
         alert = {
             "id": uuid.uuid4().hex[:12],
-            "institution_id": institution_id,
-            "document_id": doc_id,
-            "type": alert_type,
-            "severity": finding.get("severity", "warning"),
-            "message": finding.get("message", ""),
+            "institution_id": cand.get("institution_id", ""),
+            "document_id": cand.get("document_id"),
+            "type": cand.get("type"),
+            "severity": cand.get("severity", "warning"),
+            "message": cand.get("message", ""),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "status": "open",
         }
@@ -102,16 +106,91 @@ def generate_alerts_from_validation(
     return created
 
 
+def generate_alerts_from_validation(
+    validation_result: dict,
+    alerts_path: Path | None = None,
+) -> list[dict]:
+    """Generate and store deduplicated open alerts from a validation result."""
+    institution_id = validation_result.get("institution_id", "")
+    candidates: list[dict] = []
+    for finding in validation_result.get("findings", []):
+        alert_type = _resolve_alert_type(finding)
+        if not alert_type:
+            continue
+        candidates.append(
+            {
+                "institution_id": institution_id,
+                "document_id": finding.get("document_id"),
+                "type": alert_type,
+                "severity": finding.get("severity", "warning"),
+                "message": finding.get("message", ""),
+            }
+        )
+    return _append_deduped_alerts(candidates, alerts_path=alerts_path)
+
+
+def generate_alerts_from_verification(
+    verification_result: dict,
+    alerts_path: Path | None = None,
+) -> list[dict]:
+    """Generate and store deduplicated open alerts from a mock verification result."""
+    institution_id = verification_result.get("institution_id", "")
+    candidates: list[dict] = []
+
+    for doc_id, doc_res in verification_result.get("documents", {}).items():
+        status = doc_res.get("status")
+        if status == "verified":
+            continue
+        if status == "mismatch_detected":
+            is_revoked = doc_res.get("authority_status") == "revoked"
+            alert_type = "potential_anomaly"
+            severity = "critical" if is_revoked else "warning"
+        elif status == "expired":
+            alert_type = "expired_document"
+            severity = "critical"
+        elif status == "verification_pending":
+            alert_type = "verification_pending"
+            severity = "info"
+        elif status == "source_unavailable":
+            alert_type = "source_unavailable"
+            severity = "info"
+        elif status == "manual_review_required":
+            msg_lower = doc_res.get("message", "").lower()
+            if "ocr confidence" in msg_lower or "reference number missing" in msg_lower:
+                alert_type = "low_confidence_extraction"
+            else:
+                alert_type = "potential_anomaly"
+            severity = "warning"
+        else:
+            continue
+
+        candidates.append(
+            {
+                "institution_id": institution_id,
+                "document_id": doc_id,
+                "type": alert_type,
+                "severity": severity,
+                "message": doc_res.get("message", ""),
+            }
+        )
+
+    return _append_deduped_alerts(candidates, alerts_path=alerts_path)
+
+
 def list_alerts(
     institution_id: str | None = None,
     status: str | None = None,
     severity: str | None = None,
-    alerts_path: Path = ALERTS_LOG_PATH,
+    alerts_path: Path | None = None,
 ) -> list[dict]:
-    """Return alerts filtered optionally by institution_id, status, and severity."""
+    """Return alerts filtered optionally by institution_id (case-insensitive), status, and severity."""
     alerts = _load_alerts(alerts_path)
     if institution_id is not None:
-        alerts = [a for a in alerts if a.get("institution_id") == institution_id]
+        norm_id = institution_id.strip().upper()
+        if norm_id:
+            alerts = [
+                a for a in alerts if str(a.get("institution_id", "")).upper() == norm_id
+            ]
     if status is not None:
         alerts = [a for a in alerts if a.get("status") == status]
     if severity is not None:
@@ -121,7 +200,7 @@ def list_alerts(
 
 def resolve_alert(
     alert_id: str,
-    alerts_path: Path = ALERTS_LOG_PATH,
+    alerts_path: Path | None = None,
 ) -> dict | None:
     """Mark an alert as resolved and persist the update."""
     alerts = _load_alerts(alerts_path)

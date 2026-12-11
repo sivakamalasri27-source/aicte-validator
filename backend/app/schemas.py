@@ -35,3 +35,15 @@ class RagAskRequest(BaseModel):
     question: str
     mode: Literal["extractive", "llm"] = "extractive"
     retriever: Literal["bm25", "vector", "hybrid"] = "hybrid"
+
+
+class ReviewRequest(BaseModel):
+    """Request payload for POST /reviews (officer review action on a finding)."""
+
+    institution_id: str
+    finding_id: str | None = None
+    rule_id: str | None = None
+    document_id: str | None = None
+    decision: str
+    comment: str = ""
+    reviewer: str

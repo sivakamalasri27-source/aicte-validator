@@ -2,6 +2,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 import re
 
+from backend.app.alerts.alerts import generate_alerts_from_verification
 from backend.app.config import OCR_CONFIDENCE_THRESHOLD
 from backend.app.core.pipeline import extract_application
 from backend.app.verification.mock_authority import (
@@ -254,9 +255,11 @@ def verify_application(
             ocr_confidence_threshold=ocr_confidence_threshold,
         )
 
-    return {
+    result = {
         "institution_id": institution_id,
         "source": MOCK_SOURCE_LABEL,
         "reference_date": ref_date.isoformat(),
         "documents": results,
     }
+    generate_alerts_from_verification(result)
+    return result

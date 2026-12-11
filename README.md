@@ -146,3 +146,25 @@ Diagnosis and before/after comparisons are recorded in `docs/extraction_diagnosi
    python scripts/evaluate_verification.py --dataset holdout
    ```
    Reports are saved to `docs/verification_results_clean.md`, `docs/verification_results_noisy.md`, and `docs/verification_results_holdout.md`.
+
+## Task 8: Officer Dashboard (Streamlit) & Human Review Actions
+
+Run the backend API and the Streamlit officer dashboard in two separate terminals:
+
+1. **Start the FastAPI backend:**
+   ```powershell
+   uvicorn backend.app.main:app --reload
+   ```
+
+2. **Start the Streamlit dashboard:**
+   ```powershell
+   streamlit run frontend/streamlit_app.py
+   ```
+   *(Optionally set `$env:API_BASE_URL = "http://127.0.0.1:8000"` if running the backend on a different host/port.)*
+
+### Dashboard Screenshots Checklist (Placeholders)
+Save screenshots of the running dashboard in `docs/screenshots/`:
+- `docs/screenshots/overview.png`
+- `docs/screenshots/application_detail.png`
+- `docs/screenshots/alerts.png`
+- `docs/screenshots/rag.png`
