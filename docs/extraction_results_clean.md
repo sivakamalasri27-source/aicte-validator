@@ -24,3 +24,9 @@
 ## Mismatches
 
 No mismatches found.
+
+## Reference Number Accuracy (Reported Separately)
+
+- **Overall `reference_number`:** 100.00% (77/77)
+- **Digital PDFs:** 100.00% (69/69)
+- **Scanned PDFs:** 100.00% (8/8)

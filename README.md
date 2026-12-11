@@ -120,3 +120,29 @@ Diagnosis and before/after comparisons are recorded in `docs/extraction_diagnosi
    python scripts/evaluate_rag.py
    ```
    Results are saved to `docs/rag_results.md`.
+
+## Task 7: Mock Issuing-Authority Verification & Alerts
+
+> **Disclaimer:** The issuing-authority registry and verification service in this project are a **MOCK (`MOCK AUTHORITY (simulated)`)** built for demonstration and evaluation only. Real deployment would require authorised API integration with official issuing authorities.
+
+1. Regenerate synthetic applications (with `Reference No`) and build the mock authority registry:
+   ```powershell
+   python scripts/generate_synthetic_data.py
+   python scripts/generate_synthetic_data.py --seed 7
+   python scripts/generate_authority_registry.py
+   ```
+
+2. Verify an application or run integrated validation + alerts:
+   ```powershell
+   curl.exe "http://127.0.0.1:8000/applications/SYN-0001/verify?dataset=clean&reference_date=2026-12-10"
+   curl.exe "http://127.0.0.1:8000/applications/SYN-0001/validate?dataset=clean&verify=true&reference_date=2026-12-10"
+   curl.exe "http://127.0.0.1:8000/alerts"
+   ```
+
+3. Run verification evaluation across datasets:
+   ```powershell
+   python scripts/evaluate_verification.py --dataset clean
+   python scripts/evaluate_verification.py --dataset noisy
+   python scripts/evaluate_verification.py --dataset holdout
+   ```
+   Reports are saved to `docs/verification_results_clean.md`, `docs/verification_results_noisy.md`, and `docs/verification_results_holdout.md`.

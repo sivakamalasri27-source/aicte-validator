@@ -30,6 +30,14 @@ DOC_FILENAMES = {
     "fire_safety_noc": "fire_noc.pdf",
 }
 
+# Deterministic 3-letter prefix per document type for synthetic reference numbers
+DOC_REF_PREFIX = {
+    "affidavit": "AFF",
+    "land_document": "LND",
+    "building_completion_certificate": "BLD",
+    "fire_safety_noc": "FIR",
+}
+
 EXTRACTION_TRUTH_HEADER = [
     "institution_id",
     "document_id",
@@ -37,6 +45,7 @@ EXTRACTION_TRUTH_HEADER = [
     "document_date",
     "land_area_acres",
     "valid_until",
+    "reference_number",
     "scanned",
 ]
 
@@ -314,6 +323,7 @@ def build_document_lines(
 
     # Pick a recent document date prior to REFERENCE_DATE
     doc_date = REFERENCE_DATE - timedelta(days=rng.randint(15, 240))
+    ref_no = f"{DOC_REF_PREFIX[doc_id]}-{doc_date.year}-{inst_id.split('-')[1]}"
     truth = {
         "institution_id": inst_id,
         "document_id": doc_id,
@@ -321,6 +331,7 @@ def build_document_lines(
         "document_date": doc_date.isoformat(),
         "land_area_acres": "",
         "valid_until": "",
+        "reference_number": ref_no,
         "scanned": str(plan["scanned"]).lower(),
         "approved_intake": record["approved_intake"],
         "previous_eoa_year": record["previous_eoa_year"],
@@ -333,6 +344,7 @@ def build_document_lines(
             f"Institution Name: {inst_name}",
             f"Institution ID: {inst_id}",
             f"Document Date: {format_date(doc_date)}",
+            f"Reference No: {ref_no}",
             f"Approved Intake: {record['approved_intake']}",
             f"Previous EoA Year: {record['previous_eoa_year']}",
             "Signatory: Authorized Signatory (Synthetic Record)",
@@ -355,6 +367,7 @@ def build_document_lines(
             f"Institution Name: {inst_name}",
             f"Institution ID: {inst_id}",
             f"Document Date: {format_date(doc_date)}",
+            f"Reference No: {ref_no}",
             f"Land Area: {land_area} acres",
             "Land Classification: Educational Campus Use (Synthetic Record)",
         ]
@@ -368,6 +381,7 @@ def build_document_lines(
             f"Institution Name: {inst_name}",
             f"Institution ID: {inst_id}",
             f"Document Date: {format_date(doc_date)}",
+            f"Reference No: {ref_no}",
             f"Built-up Area: {built_up_sqm} sqm",
             "Issuing Authority: District Town Planning Office (Synthetic)",
         ]
@@ -387,6 +401,7 @@ def build_document_lines(
         f"Institution Name: {inst_name}",
         f"Institution ID: {inst_id}",
         f"Document Date: {format_date(doc_date)}",
+        f"Reference No: {ref_no}",
         f"Valid Until: {format_date(valid_until)}",
         "Issuing Authority: State Fire & Emergency Services (Synthetic)",
     ]
@@ -407,12 +422,19 @@ def build_noisy_spec(
     name_label = "Name of Institution" if use_variant_layout else "Institution Name"
     id_label = "AICTE Ref. ID" if use_variant_layout else "Institution ID"
     date_label = "Date of Issue" if use_variant_layout else "Document Date"
+    if use_variant_layout and doc_id in ("building_completion_certificate", "fire_safety_noc"):
+        ref_label = "Certificate No."
+    elif use_variant_layout:
+        ref_label = "Ref. No."
+    else:
+        ref_label = "Reference No"
 
     if doc_id == "affidavit":
         pairs = [
             (name_label, inst_name),
             (id_label, inst_id),
             (date_label, doc_date_str),
+            (ref_label, truth["reference_number"]),
             ("Approved Intake", str(truth["approved_intake"])),
             ("Previous EoA Year", str(truth["previous_eoa_year"])),
         ]
@@ -433,6 +455,7 @@ def build_noisy_spec(
             (name_label, inst_name),
             (id_label, inst_id),
             (date_label, doc_date_str),
+            (ref_label, truth["reference_number"]),
             (land_label, land_val),
         ]
         extra = ["Land Classification: Educational Campus Use (Synthetic Record)"]
@@ -443,6 +466,7 @@ def build_noisy_spec(
             (name_label, inst_name),
             (id_label, inst_id),
             (date_label, doc_date_str),
+            (ref_label, truth["reference_number"]),
             ("Built-up Area", f"{truth['built_up_sqm']} sqm"),
         ]
         extra = ["Issuing Authority: District Town Planning Office (Synthetic)"]
@@ -460,6 +484,7 @@ def build_noisy_spec(
         (name_label, inst_name),
         (id_label, inst_id),
         (date_label, doc_date_str),
+        (ref_label, truth["reference_number"]),
         (valid_label, valid_val),
     ]
     extra = ["Issuing Authority: State Fire & Emergency Services (Synthetic)"]

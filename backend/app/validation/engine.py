@@ -23,7 +23,10 @@ from backend.app.validation.rules import (
     check_missing_document,
     check_name_inconsistent,
     check_suspicious_land_value,
+    check_verification_status,
 )
+from backend.app.verification.mock_authority import MockAuthorityService
+from backend.app.verification.service import verify_document
 
 ALL_RULES_APPLIED = [
     "MISSING_DOCUMENT",
@@ -102,6 +105,7 @@ def run_validation_rules(
     mock_record: dict | None,
     reference_date: date | None = None,
     ocr_confidence_threshold: float = OCR_CONFIDENCE_THRESHOLD,
+    verification_results: dict[str, dict] | None = None,
 ) -> dict:
     """Evaluate all checklist-driven validation rules on an extracted application dict."""
     ref_date = reference_date or date.today()
@@ -115,6 +119,12 @@ def run_validation_rules(
         missing_finding = check_missing_document(doc_cfg, doc_data)
         if missing_finding:
             findings.append(missing_finding)
+            if verification_results and doc_id in verification_results:
+                ver_finding = check_verification_status(
+                    doc_cfg, doc_data, verification_results[doc_id]
+                )
+                if ver_finding:
+                    findings.append(ver_finding)
             continue
 
         for finding in (
@@ -131,21 +141,37 @@ def run_validation_rules(
             check_low_confidence_extraction(doc_cfg, doc_data, ocr_confidence_threshold)
         )
 
+        if verification_results and doc_id in verification_results:
+            ver_finding = check_verification_status(
+                doc_cfg, doc_data, verification_results[doc_id]
+            )
+            if ver_finding:
+                findings.append(ver_finding)
+
     findings.extend(check_name_inconsistent(extracted_app, mock_record, checklist))
     findings.extend(check_id_inconsistent(extracted_app, checklist))
+
+    if verification_results:
+        for f in findings:
+            if f.document_id and f.document_id in verification_results:
+                f.evidence.verification = verification_results[f.document_id]
+
     _attach_handbook_references(findings)
 
     severity_summary = {"info": 0, "warning": 0, "critical": 0}
     for f in findings:
         severity_summary[f.severity] += 1
 
-    return {
+    result = {
         "institution_id": extracted_app.get("institution_id"),
         "overall_status": determine_overall_status(findings),
         "findings": [f.model_dump() for f in findings],
         "severity_summary": severity_summary,
         "reference_date": ref_date.isoformat(),
     }
+    if verification_results is not None:
+        result["verification_results"] = verification_results
+    return result
 
 
 def validate_application(
@@ -153,18 +179,34 @@ def validate_application(
     dataset_dir: str | Path,
     reference_date: date | None = None,
     ocr_confidence_threshold: float = OCR_CONFIDENCE_THRESHOLD,
+    verify: bool = False,
+    authority_service: MockAuthorityService | None = None,
 ) -> dict:
     """Extract and validate an institution's application folder against checklist & mock records."""
+    ref_date = reference_date or date.today()
     app_folder = Path(dataset_dir) / institution_id
     extracted_app = extract_application(app_folder)
     checklist = load_checklist()
     mock_records = load_mock_records()
     mock_record = mock_records.get(institution_id)
 
+    verification_results: dict[str, dict] | None = None
+    if verify:
+        service = authority_service if authority_service is not None else MockAuthorityService()
+        verification_results = {}
+        for doc_id, doc_data in extracted_app.get("documents", {}).items():
+            verification_results[doc_id] = verify_document(
+                doc=doc_data,
+                authority_service=service,
+                reference_date=ref_date,
+                ocr_confidence_threshold=ocr_confidence_threshold,
+            )
+
     return run_validation_rules(
         extracted_app=extracted_app,
         checklist=checklist,
         mock_record=mock_record,
-        reference_date=reference_date,
+        reference_date=ref_date,
         ocr_confidence_threshold=ocr_confidence_threshold,
+        verification_results=verification_results,
     )

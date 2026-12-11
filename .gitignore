@@ -6,6 +6,7 @@ data/synthetic_apps/**/*.pdf
 data/audit/*.jsonl
 data/rag/
 !data/rag/eval_questions.csv
+data/alerts/
 
 data/synthetic_apps*/**/*.pdf
 

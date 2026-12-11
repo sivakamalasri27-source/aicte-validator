@@ -214,6 +214,15 @@ def extract_fields(text: str, document_id: str) -> dict:
     raw_doc_date = _extract_field(lines, "document_date", norm_map, all_variants)
     raw_land_area = _extract_field(lines, "land_area_acres", norm_map, all_variants)
     raw_valid_until = _extract_field(lines, "valid_until", norm_map, all_variants)
+    raw_ref_no = _extract_field(lines, "reference_number", norm_map, all_variants)
+
+    cleaned_ref = raw_ref_no.strip(" \t.,;-") if raw_ref_no else None
+    if cleaned_ref:
+        ref_match = re.search(r"\b([A-Za-z]{2,6}-\d{4}-\d{4})\b", cleaned_ref)
+        if ref_match:
+            cleaned_ref = ref_match.group(1)
+        elif not re.search(r"[A-Za-z0-9]", cleaned_ref):
+            cleaned_ref = None
 
     return {
         "institution_name": raw_name.strip(" \t.,;-") if raw_name else None,
@@ -221,4 +230,5 @@ def extract_fields(text: str, document_id: str) -> dict:
         "document_date": _parse_date(raw_doc_date),
         "land_area_acres": _parse_land_area(raw_land_area),
         "valid_until": _parse_date(raw_valid_until),
+        "reference_number": cleaned_ref or None,
     }

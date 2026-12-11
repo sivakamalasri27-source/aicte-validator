@@ -1,0 +1,677 @@
+[
+  {
+    "reference_number": "AFF-2026-0001",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0001",
+    "issued_to_name": "Aurora Valley Institute of Technology",
+    "issue_date": "2026-05-01",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0001",
+    "document_type": "land_document",
+    "institution_id": "SYN-0001",
+    "issued_to_name": "Aurora Valley Institute of Technology",
+    "issue_date": "2026-04-16",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0001",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0001",
+    "issued_to_name": "Aurora Valley Institute of Technology",
+    "issue_date": "2026-11-23",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0002",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0002",
+    "issued_to_name": "Bluebell Ridge Engineering College",
+    "issue_date": "2026-05-30",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0002",
+    "document_type": "land_document",
+    "institution_id": "SYN-0002",
+    "issued_to_name": "Bluebell Ridge Engineering College",
+    "issue_date": "2026-08-08",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0002",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0002",
+    "issued_to_name": "Bluebell Ridge Engineering College",
+    "issue_date": "2026-08-29",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0002",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0002",
+    "issued_to_name": "Bluebell Ridge Engineering College",
+    "issue_date": "2026-10-16",
+    "valid_until": "2027-06-27",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0003",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0003",
+    "issued_to_name": "Crescent Peak Polytechnic Institute",
+    "issue_date": "2026-05-13",
+    "valid_until": null,
+    "status": "revoked"
+  },
+  {
+    "reference_number": "LND-2026-0003",
+    "document_type": "land_document",
+    "institution_id": "SYN-0003",
+    "issued_to_name": "Crescent Peak Polytechnic Institute",
+    "issue_date": "2026-08-30",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0003",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0003",
+    "issued_to_name": "Crescent Peak Polytechnic Institute",
+    "issue_date": "2026-10-29",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0003",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0003",
+    "issued_to_name": "Crescent Peak Polytechnic Institute",
+    "issue_date": "2026-08-19",
+    "valid_until": "2027-04-27",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0004",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0004",
+    "issued_to_name": "Dawnstar Technical Academy",
+    "issue_date": "2026-08-25",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0004",
+    "document_type": "land_document",
+    "institution_id": "SYN-0004",
+    "issued_to_name": "Dawnstar Technical Academy",
+    "issue_date": "2026-04-22",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0004",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0004",
+    "issued_to_name": "Dawnstar Technical Academy",
+    "issue_date": "2026-08-28",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0004",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0004",
+    "issued_to_name": "Dawnstar Technical Academy",
+    "issue_date": "2026-09-18",
+    "valid_until": "2028-10-22",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0005",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0005",
+    "issued_to_name": "Emerald Meadow College of Engineering",
+    "issue_date": "2026-11-13",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0005",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0005",
+    "issued_to_name": "Emerald Meadow College of Engineering",
+    "issue_date": "2026-05-22",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0005",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0005",
+    "issued_to_name": "Emerald Meadow College of Engineering",
+    "issue_date": "2026-07-10",
+    "valid_until": "2027-05-11",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0006",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0006",
+    "issued_to_name": "Falcon Crest Institute of Management",
+    "issue_date": "2026-08-20",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0006",
+    "document_type": "land_document",
+    "institution_id": "SYN-0006",
+    "issued_to_name": "Falcon Crest Institute of Management",
+    "issue_date": "2026-11-04",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0006",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0006",
+    "issued_to_name": "Falcon Crest Institute of Management",
+    "issue_date": "2026-07-06",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0006",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0006",
+    "issued_to_name": "Falcon Crest Institute of Management",
+    "issue_date": "2026-04-26",
+    "valid_until": "2026-05-08",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0007",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0007",
+    "issued_to_name": "Goldleaf Horizon Engineering School",
+    "issue_date": "2026-06-30",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0007",
+    "document_type": "land_document",
+    "institution_id": "SYN-0007",
+    "issued_to_name": "Goldleaf Horizon Engineering School",
+    "issue_date": "2026-10-06",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0007",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0007",
+    "issued_to_name": "Goldleaf Horizon Engineering School",
+    "issue_date": "2026-05-28",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0007",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0007",
+    "issued_to_name": "Goldleaf Horizon Engineering School",
+    "issue_date": "2026-11-13",
+    "valid_until": "2028-02-10",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0008",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0008",
+    "issued_to_name": "Harborview Institute of Applied Sciences",
+    "issue_date": "2026-09-27",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0008",
+    "document_type": "land_document",
+    "institution_id": "SYN-0008",
+    "issued_to_name": "Harborview Institute of Applied Sciences",
+    "issue_date": "2026-05-11",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0008",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0008",
+    "issued_to_name": "Harborview Institute of Applied Sciences",
+    "issue_date": "2026-09-11",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0008",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0008",
+    "issued_to_name": "Harborview Institute of Applied Sciences",
+    "issue_date": "2026-04-20",
+    "valid_until": "2028-01-02",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0009",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0009",
+    "issued_to_name": "Ironwood Technical University Campus",
+    "issue_date": "2026-04-17",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0009",
+    "document_type": "land_document",
+    "institution_id": "SYN-0009",
+    "issued_to_name": "Ironwood Technical University Campus",
+    "issue_date": "2026-10-30",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0009",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0009",
+    "issued_to_name": "Ironwood Technical University Campus",
+    "issue_date": "2026-07-31",
+    "valid_until": "2028-01-28",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0010",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0010",
+    "issued_to_name": "Jade Spring College of Pharmacy",
+    "issue_date": "2026-04-25",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0010",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0010",
+    "issued_to_name": "Jade Spring College of Pharmacy",
+    "issue_date": "2026-08-23",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0010",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0010",
+    "issued_to_name": "Jade Spring College of Pharmacy",
+    "issue_date": "2026-08-22",
+    "valid_until": "2027-09-06",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0011",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0011",
+    "issued_to_name": "Kestrel Heights Engineering Institute",
+    "issue_date": "2026-10-02",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0011",
+    "document_type": "land_document",
+    "institution_id": "SYN-0011",
+    "issued_to_name": "Kestrel Heights Engineering Institute",
+    "issue_date": "2026-06-06",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0011",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0011",
+    "issued_to_name": "Kestrel Heights Engineering Institute",
+    "issue_date": "2026-09-17",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0011",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0011",
+    "issued_to_name": "Kestrel Heights Engineering Institute",
+    "issue_date": "2026-06-03",
+    "valid_until": "2028-02-03",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0012",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0012",
+    "issued_to_name": "Larkspur Valley Polytechnic",
+    "issue_date": "2026-11-06",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0012",
+    "document_type": "land_document",
+    "institution_id": "SYN-0012",
+    "issued_to_name": "Larkspur Valley Polytechnic",
+    "issue_date": "2026-06-22",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0012",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0012",
+    "issued_to_name": "Larkspur Valley Polytechnic",
+    "issue_date": "2026-06-15",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0012",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0012",
+    "issued_to_name": "Larkspur Valley Polytechnic",
+    "issue_date": "2026-07-11",
+    "valid_until": "2028-09-12",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0013",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0013",
+    "issued_to_name": "Maplebrook Institute of Technology",
+    "issue_date": "2026-09-23",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0013",
+    "document_type": "land_document",
+    "institution_id": "SYN-0013",
+    "issued_to_name": "Maplebrook Institute of Technology",
+    "issue_date": "2026-10-14",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0013",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0013",
+    "issued_to_name": "Maplebrook Institute of Technology",
+    "issue_date": "2026-07-29",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0013",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0013",
+    "issued_to_name": "Maplebrook Institute of Technology",
+    "issue_date": "2026-09-16",
+    "valid_until": "2028-01-30",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0014",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0014",
+    "issued_to_name": "Northwind College of Architecture",
+    "issue_date": "2026-06-01",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0014",
+    "document_type": "land_document",
+    "institution_id": "SYN-0014",
+    "issued_to_name": "Northwind College of Architecture",
+    "issue_date": "2026-07-05",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0014",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0014",
+    "issued_to_name": "Northwind College of Architecture",
+    "issue_date": "2026-09-29",
+    "valid_until": "2028-02-22",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0015",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0015",
+    "issued_to_name": "Oakridge Summit Engineering College",
+    "issue_date": "2026-09-02",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0015",
+    "document_type": "land_document",
+    "institution_id": "SYN-0015",
+    "issued_to_name": "Oakridge Summit Engineering College",
+    "issue_date": "2026-04-23",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0015",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0015",
+    "issued_to_name": "Oakridge Summit Engineering College",
+    "issue_date": "2026-05-12",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0015",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0015",
+    "issued_to_name": "Oakridge Summit Engineering College",
+    "issue_date": "2026-11-10",
+    "valid_until": "2026-07-15",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0016",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0016",
+    "issued_to_name": "Pinecone Lake Technical Institute",
+    "issue_date": "2026-04-28",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0016",
+    "document_type": "land_document",
+    "institution_id": "SYN-0016",
+    "issued_to_name": "Pinecone Lake Technical Institute",
+    "issue_date": "2026-11-16",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0016",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0016",
+    "issued_to_name": "Pinecone Lake Technical Institute",
+    "issue_date": "2026-08-14",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0016",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0016",
+    "issued_to_name": "Pinecone Lake Technical Institute",
+    "issue_date": "2026-11-08",
+    "valid_until": "2027-06-25",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0017",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0017",
+    "issued_to_name": "Quartzite Hill College of Computing",
+    "issue_date": "2026-07-02",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0017",
+    "document_type": "land_document",
+    "institution_id": "SYN-0017",
+    "issued_to_name": "Quartzite Hill College of Computing",
+    "issue_date": "2026-04-14",
+    "valid_until": null,
+    "status": "revoked"
+  },
+  {
+    "reference_number": "BLD-2026-0017",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0017",
+    "issued_to_name": "Quartzite Hill College of Computing",
+    "issue_date": "2026-05-25",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0017",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0017",
+    "issued_to_name": "Quartzite Hill College of Computing",
+    "issue_date": "2026-10-01",
+    "valid_until": "2028-02-07",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0018",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0018",
+    "issued_to_name": "Riverbend Institute of Engineering",
+    "issue_date": "2026-07-20",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0018",
+    "document_type": "land_document",
+    "institution_id": "SYN-0018",
+    "issued_to_name": "Riverbend Institute of Engineering",
+    "issue_date": "2026-08-15",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0018",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0018",
+    "issued_to_name": "Riverbend Institute of Engineering",
+    "issue_date": "2026-06-13",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0018",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0018",
+    "issued_to_name": "Riverbend Institute of Engineering",
+    "issue_date": "2026-10-19",
+    "valid_until": "2027-07-22",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0019",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0019",
+    "issued_to_name": "Silvercrest Technical College",
+    "issue_date": "2026-10-20",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0019",
+    "document_type": "land_document",
+    "institution_id": "SYN-0019",
+    "issued_to_name": "Silvercrest Technical College",
+    "issue_date": "2026-09-22",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0019",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0019",
+    "issued_to_name": "Silvercrest Technical College",
+    "issue_date": "2026-05-17",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0019",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0019",
+    "issued_to_name": "Silvercrest Technical College",
+    "issue_date": "2026-08-07",
+    "valid_until": "2028-01-01",
+    "status": "active"
+  },
+  {
+    "reference_number": "AFF-2026-0020",
+    "document_type": "affidavit",
+    "institution_id": "SYN-0020",
+    "issued_to_name": "Timberline Valley Institute of Design",
+    "issue_date": "2026-08-14",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "LND-2026-0020",
+    "document_type": "land_document",
+    "institution_id": "SYN-0020",
+    "issued_to_name": "Timberline Valley Institute of Design",
+    "issue_date": "2026-08-24",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "BLD-2026-0020",
+    "document_type": "building_completion_certificate",
+    "institution_id": "SYN-0020",
+    "issued_to_name": "Timberline Valley Institute of Design",
+    "issue_date": "2026-09-29",
+    "valid_until": null,
+    "status": "active"
+  },
+  {
+    "reference_number": "FIR-2026-0020",
+    "document_type": "fire_safety_noc",
+    "institution_id": "SYN-0020",
+    "issued_to_name": "Timberline Valley Institute of Design",
+    "issue_date": "2026-07-17",
+    "valid_until": "2026-03-02",
+    "status": "active"
+  }
+]

@@ -5,6 +5,11 @@ import uuid
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 
+from backend.app.alerts.alerts import (
+    generate_alerts_from_validation,
+    list_alerts,
+    resolve_alert,
+)
 from backend.app.audit.logger import log_validation_run
 from backend.app.config import DATASET_DIRS, SYNTHETIC_APPS_DIR, UPLOAD_DIR
 from backend.app.core.ocr import extract_text
@@ -17,6 +22,7 @@ from backend.app.validation.engine import (
     clear_handbook_cache,
     validate_application,
 )
+from backend.app.verification.service import verify_application
 
 # Pattern used to validate synthetic institution IDs and prevent path traversal
 INSTITUTION_ID_PATTERN = re.compile(r"^SYN-\d{4}$")
@@ -127,6 +133,7 @@ def validate_institution_application(
     institution_id: str,
     dataset: str = Query("clean"),
     reference_date: str | None = Query(None),
+    verify: bool = Query(False),
 ):
     if not INSTITUTION_ID_PATTERN.fullmatch(institution_id):
         raise HTTPException(
@@ -164,11 +171,16 @@ def validate_institution_application(
             institution_id=institution_id,
             dataset_dir=dataset_dir,
             reference_date=parsed_ref_date,
+            verify=verify,
         )
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    rules_applied = list(ALL_RULES_APPLIED)
+    if verify:
+        rules_applied.extend(["VERIFICATION_FAILED", "VERIFICATION_PENDING"])
 
     records_checked = sorted(p.name for p in app_folder.glob("*.pdf")) + [
         "eoa_checklist.json",
@@ -177,13 +189,105 @@ def validate_institution_application(
     log_validation_run(
         institution_id=institution_id,
         dataset=dataset,
-        rules_applied=ALL_RULES_APPLIED,
+        rules_applied=rules_applied,
         records_checked=records_checked,
         findings=result["findings"],
         overall_status=result["overall_status"],
     )
+    generate_alerts_from_validation(result)
 
     return result
+
+
+# Verify all documents in an institution's application folder against the mock authority
+@app.get("/applications/{institution_id}/verify")
+def verify_institution_application(
+    institution_id: str,
+    dataset: str = Query("clean"),
+    reference_date: str | None = Query(None),
+):
+    if not INSTITUTION_ID_PATTERN.fullmatch(institution_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid institution_id format. Expected pattern: SYN-XXXX (e.g., SYN-0001).",
+        )
+
+    if dataset not in DATASET_DIRS:
+        allowed = ", ".join(sorted(DATASET_DIRS))
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid dataset '{dataset}'. Allowed values: {allowed}.",
+        )
+
+    parsed_ref_date: date | None = None
+    if reference_date is not None:
+        try:
+            parsed_ref_date = date.fromisoformat(reference_date)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid reference_date format. Expected YYYY-MM-DD.",
+            ) from exc
+
+    dataset_dir = DATASET_DIRS[dataset]
+    app_folder = (dataset_dir / institution_id).resolve()
+    if app_folder.parent != dataset_dir.resolve() or not app_folder.is_dir():
+        raise HTTPException(
+            status_code=404,
+            detail=f"Application folder not found for institution '{institution_id}' in dataset '{dataset}'.",
+        )
+
+    try:
+        result = verify_application(
+            institution_id=institution_id,
+            dataset_dir=dataset_dir,
+            reference_date=parsed_ref_date,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    records_checked = sorted(p.name for p in app_folder.glob("*.pdf")) + [
+        "mock_authority_registry.json",
+    ]
+    doc_statuses = [d.get("status") for d in result["documents"].values()]
+    if "mismatch_detected" in doc_statuses or "expired" in doc_statuses:
+        audit_status = "flagged"
+    elif "manual_review_required" in doc_statuses or "source_unavailable" in doc_statuses:
+        audit_status = "manual_review_required"
+    else:
+        audit_status = "clear"
+
+    log_validation_run(
+        institution_id=institution_id,
+        dataset=dataset,
+        rules_applied=["MOCK_AUTHORITY_VERIFICATION"],
+        records_checked=records_checked,
+        findings=list(result["documents"].values()),
+        overall_status=audit_status,
+    )
+
+    return result
+
+
+# List stored alerts with optional filters
+@app.get("/alerts")
+def get_alerts(
+    institution_id: str | None = Query(None),
+    status: str | None = Query(None),
+    severity: str | None = Query(None),
+):
+    return {"alerts": list_alerts(institution_id=institution_id, status=status, severity=severity)}
+
+
+# Mark an alert as resolved
+@app.post("/alerts/{alert_id}/resolve")
+def resolve_alert_endpoint(alert_id: str):
+    updated = resolve_alert(alert_id)
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found.")
+    return updated
 
 
 # Ask a regulatory question against the indexed AICTE handbook

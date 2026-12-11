@@ -30,35 +30,34 @@
 ## False Positives
 
 - **SYN-0006** (`overall_status=manual_review_required`, `scanned=true`):
-  - `LOW_CONFIDENCE_EXTRACTION` (affidavit.None): Possible low-confidence OCR extraction (37.0% < 70.0%): manual review is required to verify extracted values.
+  - `LOW_CONFIDENCE_EXTRACTION` (affidavit.None): Possible low-confidence OCR extraction (39.38% < 70.0%): manual review is required to verify extracted values.
   - `LOW_CONFIDENCE_EXTRACTION` (affidavit.institution_id): Possible incomplete extraction: required field 'institution_id' could not be read from the document. Manual review is required.
   - `LOW_CONFIDENCE_EXTRACTION` (affidavit.document_date): Possible incomplete extraction: required field 'document_date' could not be read from the document. Manual review is required.
-  - `SUSPICIOUS_VALUE` (land_document.land_area_acres): Possible extraction error: extracted land area (34.0 acres) differs by more than 3x from AICTE record (3.1 acres) and may be an extraction error. Manual verification is required.
-  - `LAND_AREA_MISMATCH` (land_document.land_area_acres): Potential land area discrepancy: document reports 34.0 acres vs AICTE record 3.1 acres (difference exceeds 0.05 acres). Officer verification is required.
-  - `LOW_CONFIDENCE_EXTRACTION` (land_document.None): Possible low-confidence OCR extraction (64.32% < 70.0%): manual review is required to verify extracted values.
+  - `SUSPICIOUS_VALUE` (land_document.land_area_acres): Possible extraction error: extracted land area (63.0 acres) differs by more than 3x from AICTE record (3.1 acres) and may be an extraction error. Manual verification is required.
+  - `LAND_AREA_MISMATCH` (land_document.land_area_acres): Potential land area discrepancy: document reports 63.0 acres vs AICTE record 3.1 acres (difference exceeds 0.05 acres). Officer verification is required.
+  - `LOW_CONFIDENCE_EXTRACTION` (land_document.None): Possible low-confidence OCR extraction (63.48% < 70.0%): manual review is required to verify extracted values.
   - `LOW_CONFIDENCE_EXTRACTION` (land_document.document_date): Possible incomplete extraction: required field 'document_date' could not be read from the document. Manual review is required.
-  - `LOW_CONFIDENCE_EXTRACTION` (building_completion_certificate.None): Possible low-confidence OCR extraction (45.88% < 70.0%): manual review is required to verify extracted values.
+  - `LOW_CONFIDENCE_EXTRACTION` (building_completion_certificate.None): Possible low-confidence OCR extraction (44.42% < 70.0%): manual review is required to verify extracted values.
   - `LOW_CONFIDENCE_EXTRACTION` (building_completion_certificate.institution_id): Possible incomplete extraction: required field 'institution_id' could not be read from the document. Manual review is required.
   - `LOW_CONFIDENCE_EXTRACTION` (building_completion_certificate.document_date): Possible incomplete extraction: required field 'document_date' could not be read from the document. Manual review is required.
-  - `LOW_CONFIDENCE_EXTRACTION` (fire_safety_noc.None): Possible low-confidence OCR extraction (54.54% < 70.0%): manual review is required to verify extracted values.
-  - `LOW_CONFIDENCE_EXTRACTION` (fire_safety_noc.institution_name): Possible incomplete extraction: required field 'institution_name' could not be read from the document. Manual review is required.
+  - `LOW_CONFIDENCE_EXTRACTION` (fire_safety_noc.None): Possible low-confidence OCR extraction (62.64% < 70.0%): manual review is required to verify extracted values.
   - `LOW_CONFIDENCE_EXTRACTION` (fire_safety_noc.institution_id): Possible incomplete extraction: required field 'institution_id' could not be read from the document. Manual review is required.
-  - `LOW_CONFIDENCE_EXTRACTION` (fire_safety_noc.document_date): Possible incomplete extraction: required field 'document_date' could not be read from the document. Manual review is required.
-  - `LOW_CONFIDENCE_EXTRACTION` (fire_safety_noc.valid_until): Possible incomplete extraction: required field 'valid_until' could not be read from the document. Manual review is required.
-  - `NAME_INCONSISTENT` (affidavit.institution_name): Potential institution name inconsistency (name mismatch): extracted 'Fatcon sian of 3 senagemert' vs reference 'Falcon Crest Institute of Management'. Officer review is required.
-  - `NAME_INCONSISTENT` (land_document.institution_name): Potential institution name inconsistency (name mismatch): extracted 'a .. Fafcon Crest Institute of Management . 7' vs reference 'Falcon Crest Institute of Management'. Officer review is required.
+  - `NAME_INCONSISTENT` (affidavit.institution_name): Potential institution name inconsistency (name mismatch): extracted 'Face Cena iit of serapement_' vs reference 'Falcon Crest Institute of Management'. Officer review is required.
+  - `NAME_INCONSISTENT` (land_document.institution_name): Potential institution name inconsistency (name mismatch): extracted 'a .. Fatcon Crest Institute of Management . 7' vs reference 'Falcon Crest Institute of Management'. Officer review is required.
   - `NAME_INCONSISTENT` (building_completion_certificate.institution_name): Potential institution name inconsistency (name mismatch): extracted '= «5 Falcon Crest Insitute of Management' vs reference 'Falcon Crest Institute of Management'. Officer review is required.
+  - `NAME_INCONSISTENT` (fire_safety_noc.institution_name): Potential institution name inconsistency (name mismatch): extracted 'Falcon Crest insite of Menagemein' vs reference 'Falcon Crest Institute of Management'. Officer review is required.
   - `ID_INCONSISTENT` (land_document.institution_id): Potential institution ID mismatch: extracted 'SYN-0006 | : :' vs expected 'SYN-0006'. Officer verification is required.
 - **SYN-0010** (`overall_status=manual_review_required`, `scanned=true`):
-  - `LOW_CONFIDENCE_EXTRACTION` (affidavit.None): Possible low-confidence OCR extraction (60.87% < 70.0%): manual review is required to verify extracted values.
+  - `LOW_CONFIDENCE_EXTRACTION` (affidavit.None): Possible low-confidence OCR extraction (61.67% < 70.0%): manual review is required to verify extracted values.
   - `LOW_CONFIDENCE_EXTRACTION` (affidavit.document_date): Possible incomplete extraction: required field 'document_date' could not be read from the document. Manual review is required.
-  - `LOW_CONFIDENCE_EXTRACTION` (building_completion_certificate.None): Possible low-confidence OCR extraction (45.3% < 70.0%): manual review is required to verify extracted values.
+  - `LOW_CONFIDENCE_EXTRACTION` (building_completion_certificate.None): Possible low-confidence OCR extraction (40.17% < 70.0%): manual review is required to verify extracted values.
+  - `LOW_CONFIDENCE_EXTRACTION` (building_completion_certificate.institution_name): Possible incomplete extraction: required field 'institution_name' could not be read from the document. Manual review is required.
   - `LOW_CONFIDENCE_EXTRACTION` (building_completion_certificate.document_date): Possible incomplete extraction: required field 'document_date' could not be read from the document. Manual review is required.
+  - `LOW_CONFIDENCE_EXTRACTION` (fire_safety_noc.None): Possible low-confidence OCR extraction (69.89% < 70.0%): manual review is required to verify extracted values.
   - `LOW_CONFIDENCE_EXTRACTION` (fire_safety_noc.institution_id): Possible incomplete extraction: required field 'institution_id' could not be read from the document. Manual review is required.
   - `LOW_CONFIDENCE_EXTRACTION` (fire_safety_noc.document_date): Possible incomplete extraction: required field 'document_date' could not be read from the document. Manual review is required.
-  - `LOW_CONFIDENCE_EXTRACTION` (fire_safety_noc.valid_until): Possible incomplete extraction: required field 'valid_until' could not be read from the document. Manual review is required.
-  - `NAME_INCONSISTENT` (building_completion_certificate.institution_name): Potential institution name inconsistency (name mismatch): extracted 'Jade Spiing Cofege of Pharmacy' vs reference 'Jade Spring College of Pharmacy'. Officer review is required.
-  - `ID_INCONSISTENT` (affidavit.institution_id): Potential institution ID mismatch: extracted 'SYN-0010 7' vs expected 'SYN-0010'. Officer verification is required.
+  - `ID_INCONSISTENT` (affidavit.institution_id): Potential institution ID mismatch: extracted '—.. SYN-0010 =' vs expected 'SYN-0010'. Officer verification is required.
+  - `ID_INCONSISTENT` (building_completion_certificate.institution_id): Potential institution ID mismatch: extracted '' SYN-0010 —_' vs expected 'SYN-0010'. Officer verification is required.
 
 ## False Negatives
 

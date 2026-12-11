@@ -463,3 +463,54 @@ def check_low_confidence_extraction(
             )
 
     return findings
+
+
+def check_verification_status(
+    doc_cfg: dict,
+    doc_data: dict | None,
+    verification_result: dict,
+) -> Finding | None:
+    """Create VERIFICATION_FAILED or VERIFICATION_PENDING findings from a mock verification result."""
+    doc_id = doc_cfg["id"]
+    ver_status = verification_result.get("status")
+    ev = _make_evidence(
+        doc_data,
+        extracted_value=verification_result.get("reference_number"),
+        expected_value="verified",
+    )
+    ev.verification = verification_result
+
+    if ver_status == "mismatch_detected":
+        is_revoked = verification_result.get("authority_status") == "revoked"
+        return Finding(
+            rule_id="VERIFICATION_FAILED",
+            severity="critical" if is_revoked else "warning",
+            status="flagged",
+            document_id=doc_id,
+            field="reference_number",
+            message=(
+                f"Potential authority verification failure for '{doc_id}': "
+                f"{verification_result.get('message', 'potential mismatch, needs human verification.')}"
+            ),
+            evidence=ev,
+            rule_reference=doc_id,
+            handbook_reference=None,
+        )
+
+    if ver_status in ("verification_pending", "source_unavailable"):
+        return Finding(
+            rule_id="VERIFICATION_PENDING",
+            severity="info",
+            status="ok",
+            document_id=doc_id,
+            field="reference_number",
+            message=(
+                f"Possible pending verification for '{doc_id}': "
+                f"{verification_result.get('message', 'verification pending, needs human verification.')}"
+            ),
+            evidence=ev,
+            rule_reference=doc_id,
+            handbook_reference=None,
+        )
+
+    return None

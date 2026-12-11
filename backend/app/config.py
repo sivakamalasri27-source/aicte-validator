@@ -20,7 +20,15 @@ DATASET_DIRS: dict[str, Path] = {
 # Checklist, mock AICTE records, and audit log paths
 CHECKLIST_PATH = BASE_DIR / "data" / "checklists" / "eoa_checklist.json"
 MOCK_RECORDS_PATH = BASE_DIR / "data" / "mock_aicte_records.json"
+MOCK_AUTHORITY_REGISTRY_PATH = BASE_DIR / "data" / "mock_authority_registry.json"
+MOCK_AUTHORITY_TRUTH_PATH = BASE_DIR / "data" / "mock_authority_registry_truth.csv"
 AUDIT_LOG_PATH = BASE_DIR / "data" / "audit" / "audit_log.jsonl"
+ALERTS_LOG_PATH = BASE_DIR / "data" / "alerts" / "alerts.jsonl"
+
+# Mock authority simulation defaults (seed, outage rate, artificial delay)
+MOCK_AUTHORITY_SEED = 42
+MOCK_AUTHORITY_OUTAGE_RATE = 0.05
+MOCK_AUTHORITY_DELAY_SECONDS = 0.0
 
 # Default OCR confidence threshold (0-100) below which manual review is flagged
 OCR_CONFIDENCE_THRESHOLD = 70.0
@@ -110,5 +118,14 @@ LABEL_VARIANTS: dict[str, list[str]] = {
         "Valid Up To",
         "Validity Up To",
         "Expiry Date",
+    ],
+    "reference_number": [
+        "Reference No",
+        "Reference No.",
+        "Ref. No.",
+        "Ref. No",
+        "Ref No",
+        "Certificate No.",
+        "Certificate No",
     ],
 }

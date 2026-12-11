@@ -12,6 +12,7 @@ class Evidence(BaseModel):
     page: int | None = None
     ocr_method: str | None = None
     ocr_confidence: float | None = None
+    verification: dict | None = None
 
 
 class Finding(BaseModel):

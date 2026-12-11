@@ -95,7 +95,13 @@ def main() -> None:
         "digital": {"correct": 0, "total": 0},
         "scanned": {"correct": 0, "total": 0},
     }
+    ref_stats = {
+        "overall": {"correct": 0, "total": 0},
+        "digital": {"correct": 0, "total": 0},
+        "scanned": {"correct": 0, "total": 0},
+    }
     mismatches: list[dict] = []
+    ref_mismatches: list[dict] = []
 
     for row in truth_rows:
         inst_id = row["institution_id"]
@@ -104,6 +110,26 @@ def main() -> None:
 
         doc_result = extracted_by_inst[inst_id]["documents"].get(doc_id, {})
         fields = doc_result.get("fields", {})
+
+        # Evaluate reference_number separately so existing field totals stay directly comparable
+        expected_ref = row.get("reference_number", "")
+        if expected_ref != "":
+            got_ref = fields.get("reference_number")
+            ref_stats["overall"]["total"] += 1
+            ref_stats[mode]["total"] += 1
+            if str(got_ref or "") == expected_ref:
+                ref_stats["overall"]["correct"] += 1
+                ref_stats[mode]["correct"] += 1
+            else:
+                ref_mismatches.append(
+                    {
+                        "institution_id": inst_id,
+                        "document_id": doc_id,
+                        "field": "reference_number",
+                        "expected": expected_ref,
+                        "got": got_ref,
+                    }
+                )
 
         for field in EVALUATED_FIELDS:
             expected_raw = row[field]
@@ -177,6 +203,30 @@ def main() -> None:
                 f"| {m['institution_id']} | {m['document_id']} | {m['field']} | "
                 f"{m['expected']} | {m['got']} |"
             )
+
+    if ref_stats["overall"]["total"] > 0:
+        lines.extend(
+            [
+                "",
+                "## Reference Number Accuracy (Reported Separately)",
+                "",
+                f"- **Overall `reference_number`:** {format_pct(ref_stats['overall']['correct'], ref_stats['overall']['total'])}",
+                f"- **Digital PDFs:** {format_pct(ref_stats['digital']['correct'], ref_stats['digital']['total'])}",
+                f"- **Scanned PDFs:** {format_pct(ref_stats['scanned']['correct'], ref_stats['scanned']['total'])}",
+            ]
+        )
+        if ref_mismatches:
+            lines.extend(
+                [
+                    "",
+                    "| Institution ID | Document ID | Expected | Got |",
+                    "| --- | --- | --- | --- |",
+                ]
+            )
+            for m in ref_mismatches:
+                lines.append(
+                    f"| {m['institution_id']} | {m['document_id']} | {m['expected']} | {m['got']} |"
+                )
 
     report = "\n".join(lines) + "\n"
     results_md_path.parent.mkdir(parents=True, exist_ok=True)
