@@ -1,3 +1,4 @@
+import copy
 from datetime import date
 from functools import lru_cache
 import json
@@ -12,7 +13,7 @@ from backend.app.config import (
     RULE_HANDBOOK_QUERIES,
     resolve_dataset_name,
 )
-from backend.app.core.pipeline import extract_application
+from backend.app.core.pipeline import app_files_signature, extract_application
 from backend.app.rag.explain import explain
 from backend.app.schemas import Finding
 from backend.app.validation.rules import (
@@ -176,6 +177,18 @@ def run_validation_rules(
     return result
 
 
+_VALIDATION_CACHE: dict[tuple, dict] = {}
+
+
+def clear_validation_cache() -> None:
+    """Clear in-memory application validation cache."""
+    _VALIDATION_CACHE.clear()
+
+
+def _file_mtime_ns(path: Path) -> int:
+    return path.stat().st_mtime_ns if path.is_file() else 0
+
+
 def validate_application(
     institution_id: str,
     dataset_dir: str | Path,
@@ -190,6 +203,40 @@ def validate_application(
     ref_date = reference_date or date.today()
     dataset_name = resolve_dataset_name(dataset_dir)
     app_folder = Path(dataset_dir) / institution_id
+
+    can_cache = extracted_app is None and (
+        not verify
+        or (
+            authority_service is not None
+            and authority_service.outage_rate == 0.0
+            and authority_service.delay_seconds == 0.0
+            and not getattr(authority_service, "_custom_records", False)
+        )
+    )
+    cache_key: tuple | None = None
+    if can_cache and app_folder.is_dir():
+        cache_key = (
+            dataset_name,
+            ref_date.isoformat(),
+            str(app_folder.resolve()),
+            app_files_signature(app_folder),
+            _file_mtime_ns(CHECKLIST_PATH),
+            _file_mtime_ns(MOCK_RECORDS_PATH),
+            ocr_confidence_threshold,
+            verify,
+            _file_mtime_ns(RAG_CHUNKS_PATH),
+        )
+        cached = _VALIDATION_CACHE.get(cache_key)
+        if cached is not None:
+            result = copy.deepcopy(cached)
+            if persist_alerts:
+                generate_alerts_from_validation(
+                    result,
+                    dataset=dataset_name,
+                    reference_date=ref_date.isoformat(),
+                )
+            return result
+
     if extracted_app is None:
         extracted_app = extract_application(app_folder)
     checklist = load_checklist()
@@ -217,6 +264,8 @@ def validate_application(
         verification_results=verification_results,
     )
     result["dataset"] = dataset_name
+    if cache_key is not None:
+        _VALIDATION_CACHE[cache_key] = copy.deepcopy(result)
     if persist_alerts:
         generate_alerts_from_validation(
             result,

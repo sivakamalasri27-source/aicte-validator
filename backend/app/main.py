@@ -167,14 +167,14 @@ def extract_application_fields(
             detail="Invalid institution_id format. Expected pattern: SYN-XXXX (e.g., SYN-0001).",
         )
 
-    if dataset not in DATASET_DIRS:
-        allowed = ", ".join(sorted(DATASET_DIRS))
+    if dataset not in config.DATASET_DIRS:
+        allowed = ", ".join(sorted(config.DATASET_DIRS))
         raise HTTPException(
             status_code=400,
             detail=f"Invalid dataset '{dataset}'. Allowed values: {allowed}.",
         )
 
-    dataset_dir = DATASET_DIRS[dataset]
+    dataset_dir = config.DATASET_DIRS[dataset]
     app_folder = (dataset_dir / institution_id).resolve()
     if app_folder.parent != dataset_dir.resolve() or not app_folder.is_dir():
         raise HTTPException(
@@ -204,8 +204,8 @@ def validate_institution_application(
             detail="Invalid institution_id format. Expected pattern: SYN-XXXX (e.g., SYN-0001).",
         )
 
-    if dataset not in DATASET_DIRS:
-        allowed = ", ".join(sorted(DATASET_DIRS))
+    if dataset not in config.DATASET_DIRS:
+        allowed = ", ".join(sorted(config.DATASET_DIRS))
         raise HTTPException(
             status_code=400,
             detail=f"Invalid dataset '{dataset}'. Allowed values: {allowed}.",
@@ -221,7 +221,7 @@ def validate_institution_application(
                 detail="Invalid reference_date format. Expected YYYY-MM-DD.",
             ) from exc
 
-    dataset_dir = DATASET_DIRS[dataset]
+    dataset_dir = config.DATASET_DIRS[dataset]
     app_folder = (dataset_dir / institution_id).resolve()
     if app_folder.parent != dataset_dir.resolve() or not app_folder.is_dir():
         raise HTTPException(
@@ -230,13 +230,11 @@ def validate_institution_application(
         )
 
     try:
-        extracted_app = extract_application(app_folder)
         result = validate_application(
             institution_id=institution_id,
             dataset_dir=dataset_dir,
             reference_date=parsed_ref_date,
             verify=verify,
-            extracted_app=extracted_app,
         )
         ver_docs = result.get("verification_results")
         if ver_docs is None:
@@ -245,7 +243,6 @@ def validate_institution_application(
                 dataset_dir=dataset_dir,
                 reference_date=parsed_ref_date,
                 authority_service=MockAuthorityService(outage_rate=0.0),
-                extracted_app=extracted_app,
             )
             ver_docs = ver_result["documents"]
     except (ValueError, FileNotFoundError) as exc:
@@ -295,8 +292,8 @@ def verify_institution_application(
             detail="Invalid institution_id format. Expected pattern: SYN-XXXX (e.g., SYN-0001).",
         )
 
-    if dataset not in DATASET_DIRS:
-        allowed = ", ".join(sorted(DATASET_DIRS))
+    if dataset not in config.DATASET_DIRS:
+        allowed = ", ".join(sorted(config.DATASET_DIRS))
         raise HTTPException(
             status_code=400,
             detail=f"Invalid dataset '{dataset}'. Allowed values: {allowed}.",
@@ -312,7 +309,7 @@ def verify_institution_application(
                 detail="Invalid reference_date format. Expected YYYY-MM-DD.",
             ) from exc
 
-    dataset_dir = DATASET_DIRS[dataset]
+    dataset_dir = config.DATASET_DIRS[dataset]
     app_folder = (dataset_dir / institution_id).resolve()
     if app_folder.parent != dataset_dir.resolve() or not app_folder.is_dir():
         raise HTTPException(
@@ -321,18 +318,16 @@ def verify_institution_application(
         )
 
     try:
-        extracted_app = extract_application(app_folder)
         result = verify_application(
             institution_id=institution_id,
             dataset_dir=dataset_dir,
             reference_date=parsed_ref_date,
-            extracted_app=extracted_app,
         )
-        val_res = run_validation_rules(
-            extracted_app=extracted_app,
-            checklist=load_checklist(),
-            mock_record=load_mock_records().get(institution_id),
+        val_res = validate_application(
+            institution_id=institution_id,
+            dataset_dir=dataset_dir,
             reference_date=parsed_ref_date,
+            persist_alerts=False,
         )
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -366,8 +361,8 @@ def _validate_optional_dataset_and_ref_date(
     reference_date: str | None,
 ) -> str | None:
     """Validate optional dataset allow-list and ISO reference_date query params."""
-    if dataset is not None and dataset not in DATASET_DIRS:
-        allowed = ", ".join(sorted(DATASET_DIRS))
+    if dataset is not None and dataset not in config.DATASET_DIRS:
+        allowed = ", ".join(sorted(config.DATASET_DIRS))
         raise HTTPException(
             status_code=400,
             detail=f"Invalid dataset '{dataset}'. Allowed values: {allowed}.",
@@ -410,11 +405,9 @@ def _compute_dataset_summary(
     persist_alerts: bool = True,
 ) -> list[dict]:
     """Evaluate all institutions in a dataset, returning summary rows."""
-    dataset_dir = DATASET_DIRS[dataset]
-    checklist = load_checklist()
+    dataset_dir = config.DATASET_DIRS[dataset]
     mock_records = load_mock_records()
     authority_svc = MockAuthorityService(outage_rate=0.0)
-    ref_iso = parsed_ref_date.isoformat()
 
     rows: list[dict] = []
     folders = sorted(
@@ -423,44 +416,22 @@ def _compute_dataset_summary(
     )
     for folder in folders:
         inst_id = folder.name
-        extracted_app = extract_application(folder)
         mock_rec = mock_records.get(inst_id)
-        val_res = run_validation_rules(
-            extracted_app=extracted_app,
-            checklist=checklist,
-            mock_record=mock_rec,
+        val_res = validate_application(
+            institution_id=inst_id,
+            dataset_dir=dataset_dir,
             reference_date=parsed_ref_date,
+            persist_alerts=persist_alerts,
         )
-        val_res["dataset"] = dataset
-
-        ver_counts: Counter = Counter()
-        ver_docs: dict[str, dict] = {}
-        for doc_id, doc_data in extracted_app.get("documents", {}).items():
-            ver_res = verify_document(
-                doc=doc_data,
-                authority_service=authority_svc,
-                reference_date=parsed_ref_date,
-            )
-            ver_docs[doc_id] = ver_res
-            ver_counts[ver_res["status"]] += 1
-
-        ver_payload = {
-            "institution_id": inst_id,
-            "dataset": dataset,
-            "reference_date": ref_iso,
-            "documents": ver_docs,
-        }
-        if persist_alerts:
-            generate_alerts_from_validation(
-                val_res,
-                dataset=dataset,
-                reference_date=ref_iso,
-            )
-            generate_alerts_from_verification(
-                ver_payload,
-                dataset=dataset,
-                reference_date=ref_iso,
-            )
+        ver_result = verify_application(
+            institution_id=inst_id,
+            dataset_dir=dataset_dir,
+            reference_date=parsed_ref_date,
+            authority_service=authority_svc,
+            persist_alerts=persist_alerts,
+        )
+        ver_docs = ver_result["documents"]
+        ver_counts = Counter(doc["status"] for doc in ver_docs.values())
 
         rule_counts: Counter = Counter()
         for finding in val_res["findings"]:
@@ -519,8 +490,8 @@ def generate_alerts_for_dataset(
     dataset: str = Query("clean"),
     reference_date: str | None = Query(None),
 ):
-    if dataset not in DATASET_DIRS:
-        allowed = ", ".join(sorted(DATASET_DIRS))
+    if dataset not in config.DATASET_DIRS:
+        allowed = ", ".join(sorted(config.DATASET_DIRS))
         raise HTTPException(
             status_code=400,
             detail=f"Invalid dataset '{dataset}'. Allowed values: {allowed}.",
@@ -536,7 +507,7 @@ def generate_alerts_for_dataset(
                 detail="Invalid reference_date format. Expected YYYY-MM-DD.",
             ) from exc
 
-    dataset_dir = DATASET_DIRS[dataset]
+    dataset_dir = config.DATASET_DIRS[dataset]
     authority_svc = MockAuthorityService(outage_rate=0.0)
     ref_iso = parsed_ref_date.isoformat()
     before_ids = {
@@ -618,8 +589,8 @@ def list_applications(
     reference_date: str | None = Query(None),
     refresh: bool = Query(False),
 ):
-    if dataset not in DATASET_DIRS:
-        allowed = ", ".join(sorted(DATASET_DIRS))
+    if dataset not in config.DATASET_DIRS:
+        allowed = ", ".join(sorted(config.DATASET_DIRS))
         raise HTTPException(
             status_code=400,
             detail=f"Invalid dataset '{dataset}'. Allowed values: {allowed}.",

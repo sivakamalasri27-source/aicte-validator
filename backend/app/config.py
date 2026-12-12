@@ -34,6 +34,8 @@ MOCK_AUTHORITY_TRUTH_PATH = BASE_DIR / "data" / "mock_authority_registry_truth.c
 AUDIT_LOG_PATH = BASE_DIR / "data" / "audit" / "audit_log.jsonl"
 ALERTS_LOG_PATH = BASE_DIR / "data" / "alerts" / "alerts.jsonl"
 REVIEWS_LOG_PATH = BASE_DIR / "data" / "reviews" / "reviews.jsonl"
+OCR_CACHE_DIR = BASE_DIR / "data" / "cache" / "ocr"
+OCR_CONFIG_VERSION = "ocr-v1"
 
 # Mock authority simulation defaults (seed, outage rate, artificial delay)
 MOCK_AUTHORITY_SEED = 42

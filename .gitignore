@@ -8,6 +8,7 @@ data/rag/
 !data/rag/eval_questions.csv
 data/alerts/
 data/reviews/
+data/cache/
 
 data/synthetic_apps*/**/*.pdf
 

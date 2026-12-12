@@ -12,6 +12,20 @@ EXPECTED_DOCUMENTS = {
 }
 
 
+def app_files_signature(folder_path: str | Path) -> tuple[tuple[str, int, int], ...]:
+    """Return sorted (filename, size, mtime_ns) tuples for all expected PDFs in an application folder."""
+    folder = Path(folder_path)
+    sig: list[tuple[str, int, int]] = []
+    for _, filename in sorted(EXPECTED_DOCUMENTS.items()):
+        pdf_path = folder / filename
+        if pdf_path.is_file():
+            st = pdf_path.stat()
+            sig.append((filename, st.st_size, st.st_mtime_ns))
+        else:
+            sig.append((filename, -1, -1))
+    return tuple(sig)
+
+
 def extract_application(folder_path: str | Path) -> dict:
     """Run OCR/text extraction and field parsing across all expected documents in a folder."""
     folder = Path(folder_path)

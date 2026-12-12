@@ -1,10 +1,15 @@
+import copy
 from datetime import date, datetime, timezone
 from pathlib import Path
 import re
 
 from backend.app.alerts.alerts import generate_alerts_from_verification
-from backend.app.config import OCR_CONFIDENCE_THRESHOLD, resolve_dataset_name
-from backend.app.core.pipeline import extract_application
+from backend.app.config import (
+    MOCK_AUTHORITY_REGISTRY_PATH,
+    OCR_CONFIDENCE_THRESHOLD,
+    resolve_dataset_name,
+)
+from backend.app.core.pipeline import app_files_signature, extract_application
 from backend.app.verification.mock_authority import (
     MOCK_SOURCE_LABEL,
     AuthorityNotFoundError,
@@ -289,6 +294,14 @@ def compute_review_status(validation_status: str, ver_docs: dict[str, dict]) -> 
     return validation_status if val_rank >= ver_rank else ver_derived
 
 
+_VERIFICATION_CACHE: dict[tuple, dict] = {}
+
+
+def clear_verification_cache() -> None:
+    """Clear in-memory application verification cache."""
+    _VERIFICATION_CACHE.clear()
+
+
 def verify_application(
     institution_id: str,
     dataset_dir: str | Path,
@@ -301,8 +314,40 @@ def verify_application(
     """Extract and verify all documents in an institution's application folder."""
     ref_date = reference_date or date.today()
     dataset_name = resolve_dataset_name(dataset_dir)
+    app_folder = Path(dataset_dir) / institution_id
+
+    can_cache = (
+        extracted_app is None
+        and authority_service is not None
+        and authority_service.outage_rate == 0.0
+        and authority_service.delay_seconds == 0.0
+        and not getattr(authority_service, "_custom_records", False)
+    )
+    cache_key: tuple | None = None
+    if can_cache and app_folder.is_dir():
+        reg_path = getattr(authority_service, "registry_path", MOCK_AUTHORITY_REGISTRY_PATH)
+        reg_mtime = reg_path.stat().st_mtime_ns if Path(reg_path).is_file() else 0
+        cache_key = (
+            dataset_name,
+            ref_date.isoformat(),
+            str(app_folder.resolve()),
+            app_files_signature(app_folder),
+            reg_mtime,
+            ocr_confidence_threshold,
+        )
+        cached = _VERIFICATION_CACHE.get(cache_key)
+        if cached is not None:
+            result = copy.deepcopy(cached)
+            if persist_alerts:
+                generate_alerts_from_verification(
+                    result,
+                    dataset=dataset_name,
+                    reference_date=ref_date.isoformat(),
+                )
+            return result
+
     if extracted_app is None:
-        extracted_app = extract_application(Path(dataset_dir) / institution_id)
+        extracted_app = extract_application(app_folder)
     service = authority_service if authority_service is not None else MockAuthorityService()
 
     results: dict[str, dict] = {}
@@ -321,6 +366,8 @@ def verify_application(
         "reference_date": ref_date.isoformat(),
         "documents": results,
     }
+    if cache_key is not None:
+        _VERIFICATION_CACHE[cache_key] = copy.deepcopy(result)
     if persist_alerts:
         generate_alerts_from_verification(
             result,

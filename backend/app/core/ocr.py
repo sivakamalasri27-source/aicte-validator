@@ -1,3 +1,6 @@
+import copy
+import hashlib
+import json
 from pathlib import Path
 import re
 import time
@@ -8,6 +11,7 @@ from PIL import Image
 import pymupdf
 import pytesseract
 
+from backend.app import config
 from backend.app.config import LABEL_VARIANTS, TESSERACT_CMD
 
 # Minimum number of non-whitespace characters needed to treat a page as digital text
@@ -16,6 +20,34 @@ MIN_TEXT_CHARS = 20
 OCR_DPI = 200
 # Target minimum width (pixels) before upscaling low-DPI scans for OCR
 MIN_OCR_WIDTH = 1800
+
+# In-memory OCR cache keyed by (abs_path, file_size, mtime_ns, ocr_config_version)
+_OCR_MEMORY_CACHE: dict[tuple[str, int, int, str], list[dict]] = {}
+
+
+def _ocr_cache_key(path: Path) -> tuple[str, int, int, str]:
+    stat = path.stat()
+    tess_cmd = getattr(config, "TESSERACT_CMD", TESSERACT_CMD)
+    cfg_ver = (
+        f"{config.OCR_CONFIG_VERSION}|dpi={OCR_DPI}|"
+        f"minchars={MIN_TEXT_CHARS}|minw={MIN_OCR_WIDTH}|tess={tess_cmd}"
+    )
+    return (str(path.resolve()), stat.st_size, stat.st_mtime_ns, cfg_ver)
+
+
+def _ocr_disk_cache_path(key: tuple[str, int, int, str]) -> Path:
+    digest = hashlib.sha256("|".join(map(str, key)).encode("utf-8")).hexdigest()
+    return Path(config.OCR_CACHE_DIR) / f"{digest}.json"
+
+
+def clear_ocr_cache(clear_disk: bool = False) -> None:
+    """Clear in-memory OCR cache and optionally remove cached disk JSON files."""
+    _OCR_MEMORY_CACHE.clear()
+    if clear_disk:
+        cache_dir = Path(config.OCR_CACHE_DIR)
+        if cache_dir.is_dir():
+            for p in cache_dir.glob("*.json"):
+                p.unlink(missing_ok=True)
 
 
 def _estimate_skew_angle(gray: np.ndarray) -> float:
@@ -183,8 +215,34 @@ def extract_text(
     if not path.is_file():
         raise FileNotFoundError(f"PDF file not found: {path}")
 
+    start_time = time.monotonic()
+    if time_budget_seconds is not None and time_budget_seconds <= 0:
+        raise TimeoutError(
+            f"Extraction exceeded time budget of {time_budget_seconds:.1f}s (stopped at page 1)."
+        )
+
+    cache_key = _ocr_cache_key(path)
+    cached_pages = _OCR_MEMORY_CACHE.get(cache_key)
+    if cached_pages is None:
+        disk_path = _ocr_disk_cache_path(cache_key)
+        if disk_path.is_file():
+            try:
+                payload = json.loads(disk_path.read_text(encoding="utf-8"))
+                if isinstance(payload, dict) and isinstance(payload.get("pages"), list):
+                    cached_pages = payload["pages"]
+                    _OCR_MEMORY_CACHE[cache_key] = copy.deepcopy(cached_pages)
+            except (OSError, ValueError):
+                cached_pages = None
+
+    if cached_pages is not None:
+        if max_pages is not None and len(cached_pages) > max_pages:
+            raise ValueError(
+                f"PDF has {len(cached_pages)} pages, which exceeds the maximum limit of {max_pages} pages."
+            )
+        return copy.deepcopy(cached_pages)
+
     # Point pytesseract to the configured Tesseract executable
-    pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
+    pytesseract.pytesseract.tesseract_cmd = getattr(config, "TESSERACT_CMD", TESSERACT_CMD)
 
     # Open the PDF and raise a clear error if it is corrupted or unreadable
     try:
@@ -195,7 +253,6 @@ def extract_text(
         ) from exc
 
     pages_output: list[dict] = []
-    start_time = time.monotonic()
 
     try:
         if max_pages is not None and doc.page_count > max_pages:
@@ -253,5 +310,16 @@ def extract_text(
             )
     finally:
         doc.close()
+
+    _OCR_MEMORY_CACHE[cache_key] = copy.deepcopy(pages_output)
+    try:
+        disk_path = _ocr_disk_cache_path(cache_key)
+        disk_path.parent.mkdir(parents=True, exist_ok=True)
+        disk_path.write_text(
+            json.dumps({"key": list(cache_key), "pages": pages_output}),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
 
     return pages_output

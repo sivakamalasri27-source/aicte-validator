@@ -38,6 +38,7 @@ class MockAuthorityService:
         self.registry_path = Path(registry_path)
         self.outage_rate = outage_rate
         self.delay_seconds = delay_seconds
+        self._custom_records = records is not None
         self._rng = random.Random(seed)
 
         if records is not None:

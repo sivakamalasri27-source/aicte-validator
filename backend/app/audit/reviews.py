@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import uuid
 
-from backend.app.config import REVIEWS_LOG_PATH
+from backend.app import config
 
 ALLOWED_REVIEW_DECISIONS = (
     "confirmed_issue",
@@ -11,6 +11,10 @@ ALLOWED_REVIEW_DECISIONS = (
     "needs_inspection",
     "needs_more_evidence",
 )
+
+
+def _resolve_reviews_path(reviews_path: Path | None) -> Path:
+    return Path(reviews_path) if reviews_path is not None else Path(config.REVIEWS_LOG_PATH)
 
 
 def save_review(
@@ -21,7 +25,7 @@ def save_review(
     finding_id: str | None = None,
     rule_id: str | None = None,
     document_id: str | None = None,
-    reviews_path: Path = REVIEWS_LOG_PATH,
+    reviews_path: Path | None = None,
 ) -> dict:
     """Append an officer review entry to data/reviews/reviews.jsonl."""
     entry = {
@@ -36,7 +40,7 @@ def save_review(
         "reviewer": reviewer,
     }
 
-    path = Path(reviews_path)
+    path = _resolve_reviews_path(reviews_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
@@ -46,10 +50,10 @@ def save_review(
 
 def list_reviews(
     institution_id: str | None = None,
-    reviews_path: Path = REVIEWS_LOG_PATH,
+    reviews_path: Path | None = None,
 ) -> list[dict]:
     """List officer reviews (newest first), optionally filtered by institution_id."""
-    path = Path(reviews_path)
+    path = _resolve_reviews_path(reviews_path)
     if not path.is_file():
         return []
 

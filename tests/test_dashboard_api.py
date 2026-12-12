@@ -1,15 +1,107 @@
+from datetime import date
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 import pymupdf
+import pytest
 
 from backend.app import config as config_module
 from backend.app.alerts import alerts as alerts_module
 from backend.app.audit import logger as audit_logger
 from backend.app.audit import reviews as audit_reviews
 from backend.app import main as main_module
+from backend.app.core import ocr as ocr_module
+from backend.app.validation.engine import validate_application
+from backend.app.verification.mock_authority import MockAuthorityService
+from backend.app.verification.service import verify_application
 
 client = TestClient(main_module.app)
 
 
+def _write_text_pdf(path: Path, lines: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = pymupdf.open()
+    page = doc.new_page()
+    y = 72
+    for line in lines:
+        page.insert_text((72, y), line)
+        y += 18
+    doc.save(path)
+    doc.close()
+
+
+def _create_mini_app(
+    dataset_root: Path,
+    inst_id: str,
+    name: str,
+    land_acres: float,
+    fire_valid_until: str,
+    omit_doc: str | None = None,
+) -> None:
+    folder = dataset_root / inst_id
+    num = inst_id.split("-")[1]
+    specs = {
+        "affidavit.pdf": [
+            f"Institution Name: {name}",
+            f"Institution ID: {inst_id}",
+            "Document Date: 15/05/2026",
+            f"Reference No: AFF-2026-{num}",
+        ],
+        "land_document.pdf": [
+            f"Institution Name: {name}",
+            f"Institution ID: {inst_id}",
+            "Document Date: 20/05/2026",
+            f"Land Area: {land_acres} acres",
+            f"Reference No: LND-2026-{num}",
+        ],
+        "building_cert.pdf": [
+            f"Institution Name: {name}",
+            f"Institution ID: {inst_id}",
+            "Document Date: 10/06/2026",
+            f"Reference No: BLD-2026-{num}",
+        ],
+        "fire_noc.pdf": [
+            f"Institution Name: {name}",
+            f"Institution ID: {inst_id}",
+            "Document Date: 02/05/2026",
+            f"Valid Until: {fire_valid_until}",
+            f"Reference No: FIR-2026-{num}",
+        ],
+    }
+    for fname, text_lines in specs.items():
+        if fname == omit_doc:
+            continue
+        _write_text_pdf(folder / fname, text_lines)
+
+
+def _setup_mini_datasets(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    clean_dir = tmp_path / "mini_clean"
+    holdout_dir = tmp_path / "mini_holdout"
+
+    _create_mini_app(clean_dir, "SYN-0001", "Aurora Valley Institute of Technology", 4.2, "29/05/2027")
+    _create_mini_app(clean_dir, "SYN-0002", "Bluebell Ridge Engineering College", 3.5, "27/06/2027")
+    _create_mini_app(clean_dir, "SYN-0003", "Crescent Peak Polytechnic Institute", 2.8, "27/04/2027")
+    _create_mini_app(clean_dir, "SYN-0006", "Falcon Crest Institute of Management", 3.1, "08/05/2026")
+
+    # Separate holdout dataset with missing affidavit on SYN-0002 (never leaks into clean)
+    _create_mini_app(
+        holdout_dir,
+        "SYN-0002",
+        "Bluebell Ridge Engineering College",
+        3.5,
+        "27/06/2027",
+        omit_doc="affidavit.pdf",
+    )
+
+    monkeypatch.setattr(
+        config_module,
+        "DATASET_DIRS",
+        {"clean": clean_dir, "noisy": clean_dir, "holdout": holdout_dir},
+    )
+    return clean_dir, holdout_dir
+
+
+@pytest.mark.slow
 def test_applications_summary_shape_and_caching():
     main_module._APPLICATIONS_CACHE.clear()
     resp1 = client.get("/applications?dataset=clean&reference_date=2026-12-10")
@@ -177,6 +269,7 @@ def test_reviews_write_list_and_audit_entry(tmp_path, monkeypatch):
     assert audit_entries[0]["overall_status"] == "confirmed_issue"
 
 
+@pytest.mark.slow
 def test_alerts_auto_generated_deduplicated_and_lowercase_filter(tmp_path, monkeypatch):
     tmp_alerts = tmp_path / "alerts.jsonl"
     monkeypatch.setattr(alerts_module, "ALERTS_LOG_PATH", tmp_alerts)
@@ -201,6 +294,7 @@ def test_alerts_auto_generated_deduplicated_and_lowercase_filter(tmp_path, monke
     assert gen2.json()["created_count"] == 0
 
 
+@pytest.mark.slow
 def test_status_consistency_across_applications_validate_and_verify():
     main_module._APPLICATIONS_CACHE.clear()
     apps_resp = client.get("/applications?dataset=clean&reference_date=2026-12-10")
@@ -244,6 +338,7 @@ def test_status_consistency_across_applications_validate_and_verify():
             assert payload["review_status"] == expected_rev
 
 
+@pytest.mark.slow
 def test_alerts_summary_endpoint_and_dataset_filter(tmp_path, monkeypatch):
     tmp_alerts = tmp_path / "alerts.jsonl"
     monkeypatch.setattr(alerts_module, "ALERTS_LOG_PATH", tmp_alerts)
@@ -316,6 +411,7 @@ def test_alerts_summary_endpoint_and_dataset_filter(tmp_path, monkeypatch):
 def test_purge_legacy_alerts_and_persist_alerts_false(tmp_path, monkeypatch):
     tmp_alerts = tmp_path / "alerts.jsonl"
     monkeypatch.setattr(alerts_module, "ALERTS_LOG_PATH", tmp_alerts)
+    clean_dir, _ = _setup_mini_datasets(tmp_path, monkeypatch)
 
     alerts_module._append_deduped_alerts(
         [
@@ -331,16 +427,158 @@ def test_purge_legacy_alerts_and_persist_alerts_false(tmp_path, monkeypatch):
     assert remaining[0]["dataset"] == "clean"
 
     # Evaluation-mode calls with persist_alerts=False must not create alerts
-    from datetime import date
-    from backend.app.config import DATASET_DIRS
-    from backend.app.validation.engine import validate_application
-    from backend.app.verification.mock_authority import MockAuthorityService
-    from backend.app.verification.service import verify_application
-
     before = len(alerts_module.list_alerts(alerts_path=tmp_alerts))
-    validate_application("SYN-0006", DATASET_DIRS["clean"], reference_date=date(2026, 12, 10), persist_alerts=False)
-    verify_application("SYN-0006", DATASET_DIRS["clean"], reference_date=date(2026, 12, 10), authority_service=MockAuthorityService(outage_rate=0.0), persist_alerts=False)
+    validate_application("SYN-0006", clean_dir, reference_date=date(2026, 12, 10), persist_alerts=False)
+    verify_application("SYN-0006", clean_dir, reference_date=date(2026, 12, 10), authority_service=MockAuthorityService(outage_rate=0.0), persist_alerts=False)
     assert len(alerts_module.list_alerts(alerts_path=tmp_alerts)) == before
+
+
+def test_applications_summary_shape_and_caching_fast(tmp_path, monkeypatch):
+    _setup_mini_datasets(tmp_path, monkeypatch)
+
+    resp1 = client.get("/applications?dataset=clean&reference_date=2026-12-10")
+    assert resp1.status_code == 200
+    data1 = resp1.json()
+    assert data1["cached"] is False
+    assert len(data1["applications"]) == 4
+
+    row = data1["applications"][0]
+    for key in (
+        "institution_id",
+        "name",
+        "overall_status",
+        "verification_status",
+        "review_status",
+        "severity_counts",
+        "rule_counts",
+        "open_alert_count",
+        "verification_summary",
+    ):
+        assert key in row
+
+    resp2 = client.get("/applications?dataset=clean&reference_date=2026-12-10")
+    assert resp2.status_code == 200
+    assert resp2.json()["cached"] is True
+
+    resp3 = client.get("/applications?dataset=clean&reference_date=2026-12-10&refresh=true")
+    assert resp3.status_code == 200
+    assert resp3.json()["cached"] is False
+
+    assert client.get("/applications?dataset=evil").status_code == 400
+
+
+def test_status_consistency_fast(tmp_path, monkeypatch):
+    _setup_mini_datasets(tmp_path, monkeypatch)
+
+    apps_resp = client.get("/applications?dataset=clean&reference_date=2026-12-10")
+    assert apps_resp.status_code == 200
+    by_id = {row["institution_id"]: row for row in apps_resp.json()["applications"]}
+
+    # SYN-0003: validation clear, authority revoked -> flagged
+    assert by_id["SYN-0003"]["overall_status"] == "clear"
+    assert by_id["SYN-0003"]["verification_status"] == "mismatch_detected"
+    assert by_id["SYN-0003"]["review_status"] == "flagged"
+
+    # SYN-0001: validation clear, ref not in registry -> manual_review_required
+    assert by_id["SYN-0001"]["overall_status"] == "clear"
+    assert by_id["SYN-0001"]["verification_status"] == "manual_review_required"
+    assert by_id["SYN-0001"]["review_status"] == "manual_review_required"
+
+    # SYN-0002: clean + verified -> clear
+    assert by_id["SYN-0002"]["overall_status"] == "clear"
+    assert by_id["SYN-0002"]["verification_status"] == "verified"
+    assert by_id["SYN-0002"]["review_status"] == "clear"
+
+    # SYN-0006: expired fire NOC -> flagged
+    assert by_id["SYN-0006"]["overall_status"] == "flagged"
+    assert by_id["SYN-0006"]["verification_status"] == "expired"
+    assert by_id["SYN-0006"]["review_status"] == "flagged"
+
+    for inst_id, expected_ver, expected_rev in (
+        ("SYN-0003", "mismatch_detected", "flagged"),
+        ("SYN-0001", "manual_review_required", "manual_review_required"),
+    ):
+        val_data = client.get(
+            f"/applications/{inst_id}/validate?dataset=clean&reference_date=2026-12-10"
+        ).json()
+        ver_data = client.get(
+            f"/applications/{inst_id}/verify?dataset=clean&reference_date=2026-12-10"
+        ).json()
+        for payload in (val_data, ver_data):
+            assert payload["overall_status"] == "clear"
+            assert payload["verification_status"] == expected_ver
+            assert payload["review_status"] == expected_rev
+
+
+def test_alerts_generate_summary_and_isolation_fast(tmp_path, monkeypatch):
+    _setup_mini_datasets(tmp_path, monkeypatch)
+
+    gen_clean = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10")
+    assert gen_clean.status_code == 200
+    assert gen_clean.json()["created_count"] > 0
+
+    # Generate alerts for holdout too; must remain completely isolated from clean
+    gen_holdout = client.post("/alerts/generate?dataset=holdout&reference_date=2026-12-10")
+    assert gen_holdout.status_code == 200
+    assert gen_holdout.json()["created_count"] > 0
+
+    clean_sum = client.get("/alerts/summary?dataset=clean&reference_date=2026-12-10").json()
+    clean_alerts = client.get("/alerts?dataset=clean&reference_date=2026-12-10&status=open").json()["alerts"]
+    clean_apps = client.get("/applications?dataset=clean&reference_date=2026-12-10").json()["applications"]
+
+    assert len(clean_alerts) == clean_sum["open_count"]
+    assert sum(row["open_alert_count"] for row in clean_apps) == clean_sum["open_count"]
+    assert all(a["dataset"] == "clean" and a["reference_date"] == "2026-12-10" for a in clean_alerts)
+
+    # Lowercase institution_id filter works
+    syn6_alerts = client.get("/alerts?dataset=clean&institution_id=  syn-0006 &status=open").json()["alerts"]
+    assert any(a["type"] == "expired_document" for a in syn6_alerts)
+
+    # Re-running generate creates 0 duplicate alerts
+    gen_again = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10")
+    assert gen_again.status_code == 200
+    assert gen_again.json()["created_count"] == 0
+
+
+def test_ocr_and_validation_caching_and_invalidation(tmp_path, monkeypatch):
+    clean_dir, _ = _setup_mini_datasets(tmp_path, monkeypatch)
+    pdf_path = clean_dir / "SYN-0002" / "affidavit.pdf"
+
+    # 1. First extract populates memory + disk cache; second extract reads cache without PyMuPDF
+    pages1 = ocr_module.extract_text(pdf_path)
+    assert list(config_module.OCR_CACHE_DIR.glob("*.json"))
+
+    def _fail_open(*args, **kwargs):
+        raise AssertionError("pymupdf.open should not run on OCR cache hit")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ocr_module.pymupdf, "open", _fail_open)
+        pages2 = ocr_module.extract_text(pdf_path)
+        assert pages2 == pages1
+
+        # Clearing in-memory cache still hits disk OCR cache
+        ocr_module._OCR_MEMORY_CACHE.clear()
+        pages3 = ocr_module.extract_text(pdf_path)
+        assert pages3 == pages1
+
+    # Validation cache hit returns identical result
+    v1 = validate_application("SYN-0006", clean_dir, reference_date=date(2026, 12, 10), persist_alerts=False)
+    v2 = validate_application("SYN-0006", clean_dir, reference_date=date(2026, 12, 10), persist_alerts=False)
+    assert v1 == v2
+
+    # Modifying PDF invalidates both OCR and validation caches
+    _write_text_pdf(
+        clean_dir / "SYN-0006" / "fire_noc.pdf",
+        [
+            "Institution Name: Falcon Crest Institute of Management",
+            "Institution ID: SYN-0006",
+            "Document Date: 26/04/2026",
+            "Valid Until: 08/05/2028",
+            "Reference No: FIR-2026-0006",
+        ],
+    )
+    v3 = validate_application("SYN-0006", clean_dir, reference_date=date(2026, 12, 10), persist_alerts=False)
+    assert v3["overall_status"] == "clear"
 
 
 def _make_pdf_bytes(num_pages: int, text_prefix: str = "AICTE Sample Page") -> bytes:
