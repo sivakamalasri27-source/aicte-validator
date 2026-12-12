@@ -25,6 +25,11 @@ def parse_args() -> argparse.Namespace:
         default="clean",
         help="Which dataset to evaluate (clean, noisy, or holdout; default: clean).",
     )
+    parser.add_argument(
+        "--save-alerts",
+        action="store_true",
+        help="Persist generated alerts during evaluation (disabled by default).",
+    )
     return parser.parse_args()
 
 
@@ -65,6 +70,7 @@ def main() -> None:
             institution_id=inst_id,
             dataset_dir=data_dir,
             reference_date=EVAL_REFERENCE_DATE,
+            persist_alerts=args.save_alerts,
         )
 
         overall_status = result["overall_status"]

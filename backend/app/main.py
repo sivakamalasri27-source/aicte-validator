@@ -5,12 +5,15 @@ import re
 import uuid
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+import pymupdf
 
+from backend.app import config
 from backend.app.alerts.alerts import (
     generate_alerts_from_validation,
     generate_alerts_from_verification,
     list_alerts,
     resolve_alert,
+    summarize_alerts,
 )
 from backend.app.audit.logger import log_validation_run, read_audit_entries
 from backend.app.audit.reviews import (
@@ -18,7 +21,7 @@ from backend.app.audit.reviews import (
     list_reviews,
     save_review,
 )
-from backend.app.config import DATASET_DIRS, SYNTHETIC_APPS_DIR, UPLOAD_DIR
+from backend.app.config import DATASET_DIRS, UPLOAD_DIR
 from backend.app.core.ocr import extract_text
 from backend.app.core.pipeline import extract_application
 from backend.app.rag.explain import explain
@@ -33,9 +36,15 @@ from backend.app.validation.engine import (
     validate_application,
 )
 from backend.app.verification.mock_authority import MockAuthorityService
-from backend.app.verification.service import verify_application, verify_document
+from backend.app.verification.service import (
+    compute_review_status,
+    compute_verification_status,
+    verification_to_review_status,
+    verify_application,
+    verify_document,
+)
 
-# In-memory cache for GET /applications keyed by (dataset, reference_date_iso)
+# In-memory cache keyed by (dataset, reference_date_iso)
 _APPLICATIONS_CACHE: dict[tuple[str, str], list[dict]] = {}
 
 # Pattern used to validate synthetic institution IDs and prevent path traversal
@@ -70,8 +79,31 @@ async def _save_uploaded_pdf(file: UploadFile) -> tuple[str, Path, int]:
             detail="Invalid content type. Only PDF files (application/pdf) are accepted.",
         )
 
-    # Read file bytes and generate a unique filename to avoid collisions
+    # Read file bytes and check PDF validity + page limit before saving or running OCR
     contents = await file.read()
+    try:
+        doc = pymupdf.open(stream=contents, filetype="pdf")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unable to open uploaded PDF. The file may be corrupted or invalid: {exc}",
+        ) from exc
+
+    try:
+        page_count = doc.page_count
+    finally:
+        doc.close()
+
+    max_pages = config.MAX_PDF_PAGES
+    if page_count > max_pages:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"PDF has {page_count} pages, which exceeds the maximum limit of "
+                f"{max_pages} pages."
+            ),
+        )
+
     original_name = Path(file.filename).name
     unique_filename = f"{uuid.uuid4().hex}_{original_name}"
     destination = UPLOAD_DIR / unique_filename
@@ -104,7 +136,13 @@ async def extract_pdf_text(file: UploadFile = File(...)):
     unique_filename, destination, _ = await _save_uploaded_pdf(file)
 
     try:
-        pages = extract_text(destination)
+        pages = extract_text(
+            destination,
+            max_pages=config.MAX_PDF_PAGES,
+            time_budget_seconds=config.EXTRACT_TIME_BUDGET_SECONDS,
+        )
+    except TimeoutError as exc:
+        raise HTTPException(status_code=408, detail=str(exc)) from exc
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -192,16 +230,31 @@ def validate_institution_application(
         )
 
     try:
+        extracted_app = extract_application(app_folder)
         result = validate_application(
             institution_id=institution_id,
             dataset_dir=dataset_dir,
             reference_date=parsed_ref_date,
             verify=verify,
+            extracted_app=extracted_app,
         )
+        ver_docs = result.get("verification_results")
+        if ver_docs is None:
+            ver_result = verify_application(
+                institution_id=institution_id,
+                dataset_dir=dataset_dir,
+                reference_date=parsed_ref_date,
+                authority_service=MockAuthorityService(outage_rate=0.0),
+                extracted_app=extracted_app,
+            )
+            ver_docs = ver_result["documents"]
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    result["verification_status"] = compute_verification_status(ver_docs)
+    result["review_status"] = compute_review_status(result["overall_status"], ver_docs)
 
     rules_applied = list(ALL_RULES_APPLIED)
     if verify:
@@ -219,7 +272,12 @@ def validate_institution_application(
         findings=result["findings"],
         overall_status=result["overall_status"],
     )
-    generate_alerts_from_validation(result)
+    result["dataset"] = dataset
+    generate_alerts_from_validation(
+        result,
+        dataset=dataset,
+        reference_date=result.get("reference_date"),
+    )
 
     return result
 
@@ -263,9 +321,17 @@ def verify_institution_application(
         )
 
     try:
+        extracted_app = extract_application(app_folder)
         result = verify_application(
             institution_id=institution_id,
             dataset_dir=dataset_dir,
+            reference_date=parsed_ref_date,
+            extracted_app=extracted_app,
+        )
+        val_res = run_validation_rules(
+            extracted_app=extracted_app,
+            checklist=load_checklist(),
+            mock_record=load_mock_records().get(institution_id),
             reference_date=parsed_ref_date,
         )
     except (ValueError, FileNotFoundError) as exc:
@@ -273,16 +339,15 @@ def verify_institution_application(
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+    ver_docs = result["documents"]
+    result["overall_status"] = val_res["overall_status"]
+    result["verification_status"] = compute_verification_status(ver_docs)
+    result["review_status"] = compute_review_status(val_res["overall_status"], ver_docs)
+
     records_checked = sorted(p.name for p in app_folder.glob("*.pdf")) + [
         "mock_authority_registry.json",
     ]
-    doc_statuses = [d.get("status") for d in result["documents"].values()]
-    if "mismatch_detected" in doc_statuses or "expired" in doc_statuses:
-        audit_status = "flagged"
-    elif "manual_review_required" in doc_statuses or "source_unavailable" in doc_statuses:
-        audit_status = "manual_review_required"
-    else:
-        audit_status = "clear"
+    audit_status = verification_to_review_status(ver_docs)
 
     log_validation_run(
         institution_id=institution_id,
@@ -296,14 +361,147 @@ def verify_institution_application(
     return result
 
 
+def _validate_optional_dataset_and_ref_date(
+    dataset: str | None,
+    reference_date: str | None,
+) -> str | None:
+    """Validate optional dataset allow-list and ISO reference_date query params."""
+    if dataset is not None and dataset not in DATASET_DIRS:
+        allowed = ", ".join(sorted(DATASET_DIRS))
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid dataset '{dataset}'. Allowed values: {allowed}.",
+        )
+    if reference_date is None:
+        return None
+    try:
+        return date.fromisoformat(reference_date).isoformat()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid reference_date format. Expected YYYY-MM-DD.",
+        ) from exc
+
+
 # List stored alerts with optional filters
 @app.get("/alerts")
 def get_alerts(
     institution_id: str | None = Query(None),
     status: str | None = Query(None),
     severity: str | None = Query(None),
+    dataset: str | None = Query(None),
+    reference_date: str | None = Query(None),
 ):
-    return {"alerts": list_alerts(institution_id=institution_id, status=status, severity=severity)}
+    ref_iso = _validate_optional_dataset_and_ref_date(dataset, reference_date)
+    return {
+        "alerts": list_alerts(
+            institution_id=institution_id,
+            status=status,
+            severity=severity,
+            dataset=dataset,
+            reference_date=ref_iso,
+        )
+    }
+
+
+def _compute_dataset_summary(
+    dataset: str,
+    parsed_ref_date: date,
+    persist_alerts: bool = True,
+) -> list[dict]:
+    """Evaluate all institutions in a dataset, returning summary rows."""
+    dataset_dir = DATASET_DIRS[dataset]
+    checklist = load_checklist()
+    mock_records = load_mock_records()
+    authority_svc = MockAuthorityService(outage_rate=0.0)
+    ref_iso = parsed_ref_date.isoformat()
+
+    rows: list[dict] = []
+    folders = sorted(
+        p for p in dataset_dir.glob("SYN-*")
+        if p.is_dir() and INSTITUTION_ID_PATTERN.fullmatch(p.name)
+    )
+    for folder in folders:
+        inst_id = folder.name
+        extracted_app = extract_application(folder)
+        mock_rec = mock_records.get(inst_id)
+        val_res = run_validation_rules(
+            extracted_app=extracted_app,
+            checklist=checklist,
+            mock_record=mock_rec,
+            reference_date=parsed_ref_date,
+        )
+        val_res["dataset"] = dataset
+
+        ver_counts: Counter = Counter()
+        ver_docs: dict[str, dict] = {}
+        for doc_id, doc_data in extracted_app.get("documents", {}).items():
+            ver_res = verify_document(
+                doc=doc_data,
+                authority_service=authority_svc,
+                reference_date=parsed_ref_date,
+            )
+            ver_docs[doc_id] = ver_res
+            ver_counts[ver_res["status"]] += 1
+
+        ver_payload = {
+            "institution_id": inst_id,
+            "dataset": dataset,
+            "reference_date": ref_iso,
+            "documents": ver_docs,
+        }
+        if persist_alerts:
+            generate_alerts_from_validation(
+                val_res,
+                dataset=dataset,
+                reference_date=ref_iso,
+            )
+            generate_alerts_from_verification(
+                ver_payload,
+                dataset=dataset,
+                reference_date=ref_iso,
+            )
+
+        rule_counts: Counter = Counter()
+        for finding in val_res["findings"]:
+            rule_counts[finding["rule_id"]] += 1
+
+        inst_name = mock_rec.get("name") if mock_rec else inst_id
+        verification_status = compute_verification_status(ver_docs)
+        review_status = compute_review_status(val_res["overall_status"], ver_docs)
+        rows.append(
+            {
+                "institution_id": inst_id,
+                "name": inst_name,
+                "overall_status": val_res["overall_status"],
+                "verification_status": verification_status,
+                "review_status": review_status,
+                "severity_counts": val_res["severity_summary"],
+                "rule_counts": dict(rule_counts),
+                "verification_summary": dict(ver_counts),
+            }
+        )
+    return rows
+
+
+# Summarize stored alerts by type and severity, with optional dataset & reference_date filters
+@app.get("/alerts/summary")
+def get_alerts_summary(
+    dataset: str | None = Query(None),
+    reference_date: str | None = Query(None),
+    status: str | None = Query(None),
+):
+    ref_iso = _validate_optional_dataset_and_ref_date(dataset, reference_date)
+    summary = summarize_alerts(
+        dataset=dataset,
+        reference_date=ref_iso,
+        status=status,
+    )
+    return {
+        "dataset": dataset,
+        "reference_date": ref_iso,
+        **summary,
+    }
 
 
 # Mark an alert as resolved
@@ -340,7 +538,10 @@ def generate_alerts_for_dataset(
 
     dataset_dir = DATASET_DIRS[dataset]
     authority_svc = MockAuthorityService(outage_rate=0.0)
-    before_ids = {a["id"] for a in list_alerts()}
+    ref_iso = parsed_ref_date.isoformat()
+    before_ids = {
+        a["id"] for a in list_alerts(dataset=dataset, reference_date=ref_iso)
+    }
 
     folders = sorted(
         p for p in dataset_dir.glob("SYN-*")
@@ -360,13 +561,13 @@ def generate_alerts_for_dataset(
             authority_service=authority_svc,
         )
 
-    after_alerts = list_alerts()
-    created_count = sum(1 for a in after_alerts if a["id"] not in before_ids)
-    open_count = sum(1 for a in after_alerts if a.get("status") == "open")
+    dataset_alerts = list_alerts(dataset=dataset, reference_date=ref_iso)
+    created_count = sum(1 for a in dataset_alerts if a["id"] not in before_ids)
+    open_count = sum(1 for a in dataset_alerts if a.get("status") == "open")
 
     return {
         "dataset": dataset,
-        "reference_date": parsed_ref_date.isoformat(),
+        "reference_date": ref_iso,
         "created_count": created_count,
         "total_open_alerts": open_count,
     }
@@ -434,67 +635,24 @@ def list_applications(
                 detail="Invalid reference_date format. Expected YYYY-MM-DD.",
             ) from exc
 
-    cache_key = (dataset, parsed_ref_date.isoformat())
+    ref_iso = parsed_ref_date.isoformat()
+    cache_key = (dataset, ref_iso)
     if refresh or cache_key not in _APPLICATIONS_CACHE:
-        dataset_dir = DATASET_DIRS[dataset]
-        checklist = load_checklist()
-        mock_records = load_mock_records()
-        authority_svc = MockAuthorityService(outage_rate=0.0)
-
-        rows: list[dict] = []
-        folders = sorted(
-            p for p in dataset_dir.glob("SYN-*")
-            if p.is_dir() and INSTITUTION_ID_PATTERN.fullmatch(p.name)
+        rows = _compute_dataset_summary(
+            dataset=dataset,
+            parsed_ref_date=parsed_ref_date,
+            persist_alerts=True,
         )
-        for folder in folders:
-            inst_id = folder.name
-            extracted_app = extract_application(folder)
-            mock_rec = mock_records.get(inst_id)
-            val_res = run_validation_rules(
-                extracted_app=extracted_app,
-                checklist=checklist,
-                mock_record=mock_rec,
-                reference_date=parsed_ref_date,
-            )
-
-            ver_counts: Counter = Counter()
-            ver_docs: dict[str, dict] = {}
-            for doc_id, doc_data in extracted_app.get("documents", {}).items():
-                ver_res = verify_document(
-                    doc=doc_data,
-                    authority_service=authority_svc,
-                    reference_date=parsed_ref_date,
-                )
-                ver_docs[doc_id] = ver_res
-                ver_counts[ver_res["status"]] += 1
-
-            # Ensure alerts are automatically generated and deduplicated
-            generate_alerts_from_validation(val_res)
-            generate_alerts_from_verification(
-                {"institution_id": inst_id, "documents": ver_docs}
-            )
-
-            rule_counts: Counter = Counter()
-            for finding in val_res["findings"]:
-                rule_counts[finding["rule_id"]] += 1
-
-            inst_name = mock_rec.get("name") if mock_rec else inst_id
-            rows.append(
-                {
-                    "institution_id": inst_id,
-                    "name": inst_name,
-                    "overall_status": val_res["overall_status"],
-                    "severity_counts": val_res["severity_summary"],
-                    "rule_counts": dict(rule_counts),
-                    "verification_summary": dict(ver_counts),
-                }
-            )
         _APPLICATIONS_CACHE[cache_key] = rows
         was_cached = False
     else:
         was_cached = True
 
-    open_alerts = list_alerts(status="open")
+    open_alerts = list_alerts(
+        status="open",
+        dataset=dataset,
+        reference_date=ref_iso,
+    )
     open_alert_counts: Counter = Counter(a.get("institution_id") for a in open_alerts)
 
     enriched = [

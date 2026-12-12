@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+import time
 
 import cv2
 import numpy as np
@@ -170,7 +171,11 @@ def _run_tesseract_with_psm_selection(image: Image.Image) -> tuple[str, float]:
     return best_text, confidence
 
 
-def extract_text(pdf_path: str | Path) -> list[dict]:
+def extract_text(
+    pdf_path: str | Path,
+    max_pages: int | None = None,
+    time_budget_seconds: float | None = None,
+) -> list[dict]:
     """Extract text from each page of a PDF, falling back to Tesseract OCR for scanned pages."""
     path = Path(pdf_path)
 
@@ -190,9 +195,23 @@ def extract_text(pdf_path: str | Path) -> list[dict]:
         ) from exc
 
     pages_output: list[dict] = []
+    start_time = time.monotonic()
 
     try:
+        if max_pages is not None and doc.page_count > max_pages:
+            raise ValueError(
+                f"PDF has {doc.page_count} pages, which exceeds the maximum limit of {max_pages} pages."
+            )
+
         for page_num, page in enumerate(doc, start=1):
+            if (
+                time_budget_seconds is not None
+                and (time.monotonic() - start_time) > time_budget_seconds
+            ):
+                raise TimeoutError(
+                    f"Extraction exceeded time budget of {time_budget_seconds:.1f}s "
+                    f"(stopped at page {page_num} of {doc.page_count})."
+                )
             # Try extracting embedded digital text first
             try:
                 text = page.get_text("text") or ""

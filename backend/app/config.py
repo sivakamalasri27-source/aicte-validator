@@ -17,6 +17,15 @@ DATASET_DIRS: dict[str, Path] = {
     "holdout": BASE_DIR / "data" / "synthetic_apps_noisy_holdout",
 }
 
+
+def resolve_dataset_name(dataset_dir: str | Path) -> str:
+    """Resolve a dataset directory path to its canonical dataset name (clean/noisy/holdout)."""
+    resolved = Path(dataset_dir).resolve()
+    for name, path in DATASET_DIRS.items():
+        if path.resolve() == resolved:
+            return name
+    return resolved.name
+
 # Checklist, mock AICTE records, and audit log paths
 CHECKLIST_PATH = BASE_DIR / "data" / "checklists" / "eoa_checklist.json"
 MOCK_RECORDS_PATH = BASE_DIR / "data" / "mock_aicte_records.json"
@@ -33,6 +42,10 @@ MOCK_AUTHORITY_DELAY_SECONDS = 0.0
 
 # Default OCR confidence threshold (0-100) below which manual review is flagged
 OCR_CONFIDENCE_THRESHOLD = 70.0
+
+# Upload and /extract safety limits
+MAX_PDF_PAGES = int(os.environ.get("MAX_PDF_PAGES", "40"))
+EXTRACT_TIME_BUDGET_SECONDS = float(os.environ.get("EXTRACT_TIME_BUDGET_SECONDS", "30.0"))
 
 # RAG handbook paths and retrieval settings
 HANDBOOK_DIR = BASE_DIR / "data" / "handbook"

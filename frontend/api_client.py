@@ -145,6 +145,8 @@ def get_alerts(
     institution_id: str | None = None,
     status: str | None = None,
     severity: str | None = None,
+    dataset: str | None = None,
+    reference_date: str | None = None,
 ) -> tuple[dict | None, str | None]:
     params = {}
     if institution_id:
@@ -153,7 +155,26 @@ def get_alerts(
         params["status"] = status
     if severity and severity != "all":
         params["severity"] = severity
+    if dataset:
+        params["dataset"] = dataset
+    if reference_date:
+        params["reference_date"] = reference_date
     return _request("GET", "/alerts", params=params or None)
+
+
+def get_alerts_summary(
+    dataset: str | None = None,
+    reference_date: str | None = None,
+    status: str | None = None,
+) -> tuple[dict | None, str | None]:
+    params = {}
+    if dataset:
+        params["dataset"] = dataset
+    if reference_date:
+        params["reference_date"] = reference_date
+    if status and status != "all":
+        params["status"] = status
+    return _request("GET", "/alerts/summary", params=params or None)
 
 
 def resolve_alert(alert_id: str) -> tuple[dict | None, str | None]:

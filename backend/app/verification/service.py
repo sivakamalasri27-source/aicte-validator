@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 
 from backend.app.alerts.alerts import generate_alerts_from_verification
-from backend.app.config import OCR_CONFIDENCE_THRESHOLD
+from backend.app.config import OCR_CONFIDENCE_THRESHOLD, resolve_dataset_name
 from backend.app.core.pipeline import extract_application
 from backend.app.verification.mock_authority import (
     MOCK_SOURCE_LABEL,
@@ -234,16 +234,75 @@ def verify_document(
     ).model_dump()
 
 
+VERIFICATION_STATUS_ORDER = (
+    "mismatch_detected",
+    "expired",
+    "manual_review_required",
+    "source_unavailable",
+    "verification_pending",
+    "verified",
+)
+
+REVIEW_STATUS_RANK = {
+    "clear": 0,
+    "manual_review_required": 1,
+    "flagged": 2,
+}
+
+
+def compute_verification_status(ver_docs: dict[str, dict]) -> str:
+    """Return the worst verification status across an application's documents."""
+    if not ver_docs:
+        return "verification_pending"
+    statuses = [doc.get("status") for doc in ver_docs.values()]
+    for candidate in VERIFICATION_STATUS_ORDER:
+        if candidate in statuses:
+            return candidate
+    return "verification_pending"
+
+
+def verification_to_review_status(ver_docs: dict[str, dict]) -> str:
+    """Map document verification outcomes to a combined-review equivalent status."""
+    if not ver_docs:
+        return "manual_review_required"
+    for doc in ver_docs.values():
+        if doc.get("authority_status") == "revoked" or doc.get("status") in (
+            "mismatch_detected",
+            "expired",
+        ):
+            return "flagged"
+    for doc in ver_docs.values():
+        if doc.get("status") in (
+            "manual_review_required",
+            "source_unavailable",
+            "verification_pending",
+        ):
+            return "manual_review_required"
+    return "clear"
+
+
+def compute_review_status(validation_status: str, ver_docs: dict[str, dict]) -> str:
+    """Combine document-validation status and authority verification into overall review status."""
+    ver_derived = verification_to_review_status(ver_docs)
+    val_rank = REVIEW_STATUS_RANK.get(validation_status, 1)
+    ver_rank = REVIEW_STATUS_RANK.get(ver_derived, 1)
+    return validation_status if val_rank >= ver_rank else ver_derived
+
+
 def verify_application(
     institution_id: str,
     dataset_dir: str | Path,
     reference_date: date | None = None,
     authority_service: MockAuthorityService | None = None,
     ocr_confidence_threshold: float = OCR_CONFIDENCE_THRESHOLD,
+    extracted_app: dict | None = None,
+    persist_alerts: bool = True,
 ) -> dict:
     """Extract and verify all documents in an institution's application folder."""
     ref_date = reference_date or date.today()
-    extracted_app = extract_application(Path(dataset_dir) / institution_id)
+    dataset_name = resolve_dataset_name(dataset_dir)
+    if extracted_app is None:
+        extracted_app = extract_application(Path(dataset_dir) / institution_id)
     service = authority_service if authority_service is not None else MockAuthorityService()
 
     results: dict[str, dict] = {}
@@ -257,9 +316,15 @@ def verify_application(
 
     result = {
         "institution_id": institution_id,
+        "dataset": dataset_name,
         "source": MOCK_SOURCE_LABEL,
         "reference_date": ref_date.isoformat(),
         "documents": results,
     }
-    generate_alerts_from_verification(result)
+    if persist_alerts:
+        generate_alerts_from_verification(
+            result,
+            dataset=dataset_name,
+            reference_date=ref_date.isoformat(),
+        )
     return result

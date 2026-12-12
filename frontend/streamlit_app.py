@@ -19,6 +19,13 @@ ADVISORY_BANNER = (
     "verification. Final decisions rest with AICTE officials."
 )
 
+STATUS_EXPLANATION_CAPTION = (
+    "Status guide: Document Validation checks PDF completeness, dates, and mock AICTE records; "
+    "Authority Verification shows the worst document status from MOCK AUTHORITY (simulated); "
+    "Combined Review merges both (revoked, mismatch, or expired -> FLAGGED; "
+    "not found, unavailable, or pending -> MANUAL REVIEW REQUIRED) and drives Overview counts."
+)
+
 PAGES = [
     "Overview",
     "Applications",
@@ -84,23 +91,25 @@ def render_overview(dataset: str, ref_date: str) -> None:
         return
 
     total_apps = len(apps)
-    clear_count = sum(1 for a in apps if a["overall_status"] == "clear")
-    flagged_count = sum(1 for a in apps if a["overall_status"] == "flagged")
-    manual_count = sum(1 for a in apps if a["overall_status"] == "manual_review_required")
+    review_statuses = [a.get("review_status") or a["overall_status"] for a in apps]
+    clear_count = sum(1 for s in review_statuses if s == "clear")
+    flagged_count = sum(1 for s in review_statuses if s == "flagged")
+    manual_count = sum(1 for s in review_statuses if s == "manual_review_required")
     open_alerts = sum(a.get("open_alert_count", 0) for a in apps)
 
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Applications", total_apps)
-    c2.metric("Clear", clear_count)
-    c3.metric("Flagged", flagged_count)
-    c4.metric("Manual Review", manual_count)
+    c2.metric("Clear (Combined)", clear_count)
+    c3.metric("Flagged (Combined)", flagged_count)
+    c4.metric("Manual Review (Combined)", manual_count)
     c5.metric("Open Alerts", open_alerts)
+    st.caption(STATUS_EXPLANATION_CAPTION)
 
     col_left, col_right = st.columns(2)
 
     with col_left:
-        st.markdown("**Overall Status Distribution**")
-        status_counts = Counter(a["overall_status"] for a in apps)
+        st.markdown("**Combined Review Status Distribution**")
+        status_counts = Counter(review_statuses)
         status_df = pd.DataFrame(
             [{"Status": k, "Count": status_counts.get(k, 0)} for k in ("clear", "flagged", "manual_review_required")]
         ).set_index("Status")
@@ -121,15 +130,17 @@ def render_overview(dataset: str, ref_date: str) -> None:
             st.info("No findings recorded for this dataset.")
 
     st.markdown("**Top 10 Applications Needing Attention**")
-    st.caption("Verification summaries include results from MOCK AUTHORITY (simulated).")
+    st.caption(
+        "Ranked by Combined Review status, severity counts, and open alerts. "
+        "Verification results come from MOCK AUTHORITY (simulated)."
+    )
 
-    def _attention_score(app: dict) -> tuple[int, int, int, int]:
+    def _attention_score(app: dict) -> tuple[int, int, int]:
         sev = app.get("severity_counts", {})
-        is_manual = 1 if app["overall_status"] == "manual_review_required" else 0
-        is_flagged = 1 if app["overall_status"] == "flagged" else 0
+        rev = app.get("review_status") or app["overall_status"]
+        rev_rank = 2 if rev == "flagged" else (1 if rev == "manual_review_required" else 0)
         return (
-            is_manual,
-            is_flagged,
+            rev_rank,
             sev.get("critical", 0) * 10 + sev.get("warning", 0) * 3 + app.get("open_alert_count", 0),
             sev.get("info", 0),
         )
@@ -139,7 +150,9 @@ def render_overview(dataset: str, ref_date: str) -> None:
         {
             "Institution ID": a["institution_id"],
             "Name": a["name"],
-            "Overall Status": status_label(a["overall_status"]),
+            "Document Validation": status_label(a["overall_status"]),
+            "Authority Verification": status_label(a.get("verification_status", "verification_pending")),
+            "Combined Review": status_label(a.get("review_status") or a["overall_status"]),
             "Critical": a.get("severity_counts", {}).get("critical", 0),
             "Warning": a.get("severity_counts", {}).get("warning", 0),
             "Open Alerts": a.get("open_alert_count", 0),
@@ -159,9 +172,10 @@ def render_applications(dataset: str, ref_date: str) -> None:
         st.error(err)
         return
 
+    st.caption(STATUS_EXPLANATION_CAPTION)
     f1, f2, f3 = st.columns(3)
     status_filter = f1.selectbox(
-        "Filter by Status",
+        "Filter by Combined Review Status",
         ["all", "clear", "flagged", "manual_review_required"],
     )
     sev_filter = f2.selectbox(
@@ -172,7 +186,9 @@ def render_applications(dataset: str, ref_date: str) -> None:
 
     filtered = apps
     if status_filter != "all":
-        filtered = [a for a in filtered if a["overall_status"] == status_filter]
+        filtered = [
+            a for a in filtered if (a.get("review_status") or a["overall_status"]) == status_filter
+        ]
     if sev_filter != "all":
         filtered = [
             a for a in filtered if a.get("severity_counts", {}).get(sev_filter, 0) > 0
@@ -195,7 +211,9 @@ def render_applications(dataset: str, ref_date: str) -> None:
             {
                 "Institution ID": a["institution_id"],
                 "Name": a["name"],
-                "Status": status_label(a["overall_status"]),
+                "Document Validation": status_label(a["overall_status"]),
+                "Authority Verification": status_label(a.get("verification_status", "verification_pending")),
+                "Combined Review": status_label(a.get("review_status") or a["overall_status"]),
                 "Critical": a.get("severity_counts", {}).get("critical", 0),
                 "Warning": a.get("severity_counts", {}).get("warning", 0),
                 "Info": a.get("severity_counts", {}).get("info", 0),
@@ -240,13 +258,28 @@ def render_application_detail(dataset: str, ref_date: str) -> None:
             st.error(err)
 
     if val_data:
-        st.markdown(f"### {inst_id} — {status_label(val_data['overall_status'])}")
+        val_overall = val_data["overall_status"]
+        ver_status = (
+            val_data.get("verification_status")
+            or (ver_data or {}).get("verification_status")
+            or "verification_pending"
+        )
+        review_status = (
+            val_data.get("review_status")
+            or (ver_data or {}).get("review_status")
+            or val_overall
+        )
+        st.markdown(f"### {inst_id}")
+        s1, s2, s3 = st.columns(3)
+        s1.markdown(f"**Document Validation**\n\n{status_label(val_overall)}")
+        s2.markdown(f"**Authority Verification (MOCK)**\n\n{status_label(ver_status)}")
+        s3.markdown(f"**Combined Review**\n\n{status_label(review_status)}")
         sev = val_data.get("severity_summary", {})
         st.caption(
             f"Reference Date: {val_data.get('reference_date')} | "
             f"Critical: {sev.get('critical', 0)} | "
             f"Warning: {sev.get('warning', 0)} | "
-            f"Info: {sev.get('info', 0)}"
+            f"Info: {sev.get('info', 0)} — {STATUS_EXPLANATION_CAPTION}"
         )
 
     st.markdown("### Documents & Mock Authority Verification")
@@ -364,13 +397,38 @@ def render_application_detail(dataset: str, ref_date: str) -> None:
 
 def render_alerts(dataset: str, ref_date: str) -> None:
     st.subheader("Alerts")
+    st.caption(f"Showing alerts for dataset `{dataset}` and reference date `{ref_date}`.")
+
     if st.button("Generate alerts"):
         gen_data, gen_err = api_client.generate_alerts(dataset, ref_date)
         if gen_err:
             st.error(gen_err)
         else:
             created = (gen_data or {}).get("created_count", 0)
-            st.success(f"Generated {created} new alert(s) for `{dataset}`.")
+            st.success(f"Generated {created} new alert(s) for `{dataset}` ({ref_date}).")
+
+    summary_data, sum_err = api_client.get_alerts_summary(
+        dataset=dataset,
+        reference_date=ref_date,
+    )
+    if sum_err:
+        st.warning(f"Alert summary unavailable: {sum_err}")
+    elif summary_data:
+        by_sev = summary_data.get("by_severity", {})
+        s1, s2, s3, s4, s5, s6 = st.columns(6)
+        s1.metric(f"Alerts ({dataset})", summary_data.get("total", 0))
+        s2.metric("Open", summary_data.get("open_count", 0))
+        s3.metric("Resolved", summary_data.get("resolved_count", 0))
+        s4.metric("Critical", by_sev.get("critical", 0))
+        s5.metric("Warning", by_sev.get("warning", 0))
+        s6.metric("Info", by_sev.get("info", 0))
+
+        by_type = summary_data.get("by_type", {})
+        if by_type:
+            type_df = pd.DataFrame(
+                [{"Alert Type": k, "Count": v} for k, v in sorted(by_type.items())]
+            )
+            st.dataframe(type_df, use_container_width=True, hide_index=True)
 
     c1, c2, c3 = st.columns(3)
     inst_filter = c1.text_input("Institution ID (optional, e.g. SYN-0001)", "").strip().upper()
@@ -381,6 +439,8 @@ def render_alerts(dataset: str, ref_date: str) -> None:
         institution_id=inst_filter or None,
         status=status_filter,
         severity=sev_filter,
+        dataset=dataset,
+        reference_date=ref_date,
     )
     if err:
         st.error(err)
@@ -401,7 +461,10 @@ def render_alerts(dataset: str, ref_date: str) -> None:
                     f"{status_label(alert.get('status', 'open'))}"
                 )
                 st.write(alert.get("message", ""))
-                st.caption(f"Alert ID: `{alert.get('id')}` | Created: {alert.get('created_at')}")
+                st.caption(
+                    f"Dataset: `{alert.get('dataset')}` | Reference Date: `{alert.get('reference_date')}` | "
+                    f"Alert ID: `{alert.get('id')}` | Created: {alert.get('created_at')}"
+                )
             with col_b:
                 if alert.get("status") == "open":
                     if st.button("Resolve", key=f"resolve_{alert['id']}"):
@@ -477,7 +540,7 @@ def render_ask_handbook() -> None:
 
 def render_upload_check() -> None:
     st.subheader("Check a New Document")
-    uploaded = st.file_uploader("Upload a PDF document (max 10 MB)", type=["pdf"])
+    uploaded = st.file_uploader("Upload a PDF document (max 10 MB, 40 pages)", type=["pdf"])
     if uploaded is None:
         return
 

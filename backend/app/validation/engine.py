@@ -10,6 +10,7 @@ from backend.app.config import (
     OCR_CONFIDENCE_THRESHOLD,
     RAG_CHUNKS_PATH,
     RULE_HANDBOOK_QUERIES,
+    resolve_dataset_name,
 )
 from backend.app.core.pipeline import extract_application
 from backend.app.rag.explain import explain
@@ -182,11 +183,15 @@ def validate_application(
     ocr_confidence_threshold: float = OCR_CONFIDENCE_THRESHOLD,
     verify: bool = False,
     authority_service: MockAuthorityService | None = None,
+    extracted_app: dict | None = None,
+    persist_alerts: bool = True,
 ) -> dict:
     """Extract and validate an institution's application folder against checklist & mock records."""
     ref_date = reference_date or date.today()
+    dataset_name = resolve_dataset_name(dataset_dir)
     app_folder = Path(dataset_dir) / institution_id
-    extracted_app = extract_application(app_folder)
+    if extracted_app is None:
+        extracted_app = extract_application(app_folder)
     checklist = load_checklist()
     mock_records = load_mock_records()
     mock_record = mock_records.get(institution_id)
@@ -211,5 +216,11 @@ def validate_application(
         ocr_confidence_threshold=ocr_confidence_threshold,
         verification_results=verification_results,
     )
-    generate_alerts_from_validation(result)
+    result["dataset"] = dataset_name
+    if persist_alerts:
+        generate_alerts_from_validation(
+            result,
+            dataset=dataset_name,
+            reference_date=ref_date.isoformat(),
+        )
     return result

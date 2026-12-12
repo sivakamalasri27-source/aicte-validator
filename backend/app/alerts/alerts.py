@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -61,24 +62,43 @@ def _resolve_alert_type(finding: dict) -> str | None:
     return RULE_TO_ALERT_TYPE.get(rule_id)
 
 
+def _normalize_date_str(value: object) -> str | None:
+    if value is None:
+        return None
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    text = str(value).strip()
+    return text or None
+
+
 def _append_deduped_alerts(
     candidates: list[dict],
     alerts_path: Path | None = None,
 ) -> list[dict]:
-    """Store candidate alerts, skipping duplicate open alerts for (institution_id, type, document_id)."""
+    """Store candidate alerts, skipping duplicate open alerts for (dataset, reference_date, institution_id, type, document_id)."""
     if not candidates:
         return []
 
     existing = _load_alerts(alerts_path)
     open_keys = {
-        (a.get("institution_id"), a.get("type"), a.get("document_id"))
+        (
+            a.get("dataset"),
+            a.get("reference_date"),
+            a.get("institution_id"),
+            a.get("type"),
+            a.get("document_id"),
+        )
         for a in existing
         if a.get("status") == "open"
     }
 
     created: list[dict] = []
     for cand in candidates:
+        dataset_val = cand.get("dataset")
+        ref_date_val = _normalize_date_str(cand.get("reference_date"))
         dedup_key = (
+            dataset_val,
+            ref_date_val,
             cand.get("institution_id"),
             cand.get("type"),
             cand.get("document_id"),
@@ -88,6 +108,8 @@ def _append_deduped_alerts(
 
         alert = {
             "id": uuid.uuid4().hex[:12],
+            "dataset": dataset_val,
+            "reference_date": ref_date_val,
             "institution_id": cand.get("institution_id", ""),
             "document_id": cand.get("document_id"),
             "type": cand.get("type"),
@@ -106,12 +128,17 @@ def _append_deduped_alerts(
     return created
 
 
-def generate_alerts_from_validation(
+def build_validation_alert_candidates(
     validation_result: dict,
-    alerts_path: Path | None = None,
+    dataset: str | None = None,
+    reference_date: str | None = None,
 ) -> list[dict]:
-    """Generate and store deduplicated open alerts from a validation result."""
+    """Build candidate alert dicts from a validation result without persisting them."""
     institution_id = validation_result.get("institution_id", "")
+    dataset_val = dataset or validation_result.get("dataset")
+    ref_date_val = _normalize_date_str(
+        reference_date or validation_result.get("reference_date")
+    )
     candidates: list[dict] = []
     for finding in validation_result.get("findings", []):
         alert_type = _resolve_alert_type(finding)
@@ -119,6 +146,8 @@ def generate_alerts_from_validation(
             continue
         candidates.append(
             {
+                "dataset": dataset_val,
+                "reference_date": ref_date_val,
                 "institution_id": institution_id,
                 "document_id": finding.get("document_id"),
                 "type": alert_type,
@@ -126,15 +155,35 @@ def generate_alerts_from_validation(
                 "message": finding.get("message", ""),
             }
         )
+    return candidates
+
+
+def generate_alerts_from_validation(
+    validation_result: dict,
+    alerts_path: Path | None = None,
+    dataset: str | None = None,
+    reference_date: str | None = None,
+) -> list[dict]:
+    """Generate and store deduplicated open alerts from a validation result."""
+    candidates = build_validation_alert_candidates(
+        validation_result,
+        dataset=dataset,
+        reference_date=reference_date,
+    )
     return _append_deduped_alerts(candidates, alerts_path=alerts_path)
 
 
-def generate_alerts_from_verification(
+def build_verification_alert_candidates(
     verification_result: dict,
-    alerts_path: Path | None = None,
+    dataset: str | None = None,
+    reference_date: str | None = None,
 ) -> list[dict]:
-    """Generate and store deduplicated open alerts from a mock verification result."""
+    """Build candidate alert dicts from a mock verification result without persisting them."""
     institution_id = verification_result.get("institution_id", "")
+    dataset_val = dataset or verification_result.get("dataset")
+    ref_date_val = _normalize_date_str(
+        reference_date or verification_result.get("reference_date")
+    )
     candidates: list[dict] = []
 
     for doc_id, doc_res in verification_result.get("documents", {}).items():
@@ -166,6 +215,8 @@ def generate_alerts_from_verification(
 
         candidates.append(
             {
+                "dataset": dataset_val,
+                "reference_date": ref_date_val,
                 "institution_id": institution_id,
                 "document_id": doc_id,
                 "type": alert_type,
@@ -174,6 +225,21 @@ def generate_alerts_from_verification(
             }
         )
 
+    return candidates
+
+
+def generate_alerts_from_verification(
+    verification_result: dict,
+    alerts_path: Path | None = None,
+    dataset: str | None = None,
+    reference_date: str | None = None,
+) -> list[dict]:
+    """Generate and store deduplicated open alerts from a mock verification result."""
+    candidates = build_verification_alert_candidates(
+        verification_result,
+        dataset=dataset,
+        reference_date=reference_date,
+    )
     return _append_deduped_alerts(candidates, alerts_path=alerts_path)
 
 
@@ -181,10 +247,17 @@ def list_alerts(
     institution_id: str | None = None,
     status: str | None = None,
     severity: str | None = None,
+    dataset: str | None = None,
+    reference_date: str | None = None,
     alerts_path: Path | None = None,
 ) -> list[dict]:
-    """Return alerts filtered optionally by institution_id (case-insensitive), status, and severity."""
+    """Return alerts filtered optionally by dataset, reference_date, institution_id, status, and severity."""
     alerts = _load_alerts(alerts_path)
+    if dataset is not None:
+        alerts = [a for a in alerts if a.get("dataset") == dataset]
+    if reference_date is not None:
+        norm_ref = _normalize_date_str(reference_date)
+        alerts = [a for a in alerts if a.get("reference_date") == norm_ref]
     if institution_id is not None:
         norm_id = institution_id.strip().upper()
         if norm_id:
@@ -196,6 +269,20 @@ def list_alerts(
     if severity is not None:
         alerts = [a for a in alerts if a.get("severity") == severity]
     return alerts
+
+
+def purge_legacy_alerts(alerts_path: Path | None = None) -> int:
+    """Remove alerts missing dataset or reference_date metadata; return count purged."""
+    alerts = _load_alerts(alerts_path)
+    kept = [
+        a
+        for a in alerts
+        if a.get("dataset") and a.get("reference_date")
+    ]
+    removed = len(alerts) - len(kept)
+    if removed > 0:
+        _save_alerts(kept, alerts_path)
+    return removed
 
 
 def resolve_alert(
@@ -214,3 +301,37 @@ def resolve_alert(
         return None
     _save_alerts(alerts, alerts_path)
     return updated
+
+
+def summarize_alerts(
+    dataset: str | None = None,
+    reference_date: str | None = None,
+    status: str | None = None,
+    alerts_path: Path | None = None,
+) -> dict:
+    """Return alert counts by type and severity, filtered optionally by dataset, reference_date, or status."""
+    alerts = list_alerts(
+        status=status,
+        dataset=dataset,
+        reference_date=reference_date,
+        alerts_path=alerts_path,
+    )
+
+    by_type = Counter(a.get("type", "unknown") for a in alerts)
+    raw_sev = Counter(a.get("severity", "info") for a in alerts)
+    by_severity = {
+        "critical": raw_sev.get("critical", 0),
+        "warning": raw_sev.get("warning", 0),
+        "info": raw_sev.get("info", 0),
+    }
+    for sev_key, sev_val in raw_sev.items():
+        if sev_key not in by_severity:
+            by_severity[sev_key] = sev_val
+
+    return {
+        "total": len(alerts),
+        "open_count": sum(1 for a in alerts if a.get("status") == "open"),
+        "resolved_count": sum(1 for a in alerts if a.get("status") == "resolved"),
+        "by_type": dict(sorted(by_type.items())),
+        "by_severity": by_severity,
+    }
