@@ -10,6 +10,7 @@ streamlit
 pytest
 httpx
 chromadb
+tokenizers<1.0
 rank-bm25
 python-dotenv
 argon2-cffi

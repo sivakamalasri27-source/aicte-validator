@@ -4,6 +4,7 @@ import re
 from dotenv import load_dotenv
 import httpx
 
+from backend.app import config
 from backend.app.config import (
     RAG_GENERIC_WORDS,
     RAG_MIN_KEYWORD_OVERLAP,
@@ -16,6 +17,15 @@ from backend.app.rag.retriever import HandbookRetriever
 load_dotenv()
 
 NOT_FOUND_MESSAGE = "Not found in the handbook."
+HANDBOOK_NOT_LOADED_MESSAGE = (
+    "Handbook not loaded. Place the AICTE Approval Process Handbook PDF in data/handbook/ and reindex."
+)
+
+
+def is_handbook_loaded() -> bool:
+    """Return True if the indexed handbook chunks file exists and is non-empty."""
+    path = config.RAG_CHUNKS_PATH
+    return path.is_file() and path.stat().st_size > 0
 
 
 def _keyword_overlap_fraction(question: str, chunk_text: str) -> float:
@@ -145,6 +155,14 @@ def explain(
     retriever_instance: HandbookRetriever | None = None,
 ) -> dict:
     """Retrieve matching handbook passages and produce an extractive or LLM-assisted answer."""
+    if retriever_instance is None and not is_handbook_loaded():
+        return {
+            "answer": HANDBOOK_NOT_LOADED_MESSAGE,
+            "citations": [],
+            "mode": mode,
+            "handbook_loaded": False,
+        }
+
     engine = retriever_instance if retriever_instance is not None else HandbookRetriever()
     hits = engine.retrieve(question, k=k, retriever=retriever)
 
@@ -153,6 +171,7 @@ def explain(
             "answer": NOT_FOUND_MESSAGE,
             "citations": [],
             "mode": mode,
+            "handbook_loaded": True,
         }
 
     citations = [
@@ -179,4 +198,5 @@ def explain(
         "answer": answer,
         "citations": citations,
         "mode": mode,
+        "handbook_loaded": True,
     }

@@ -226,6 +226,10 @@ def get_audit(
     return _request("GET", "/audit", params=params)
 
 
+def get_rag_status() -> tuple[dict | None, str | None]:
+    return _request("GET", "/rag/status")
+
+
 def ask_rag(
     question: str,
     mode: str = "extractive",

@@ -569,6 +569,16 @@ def render_audit_trail() -> None:
 
 def render_ask_handbook() -> None:
     st.subheader("Ask the Handbook")
+    rag_state, status_err = api_client.get_rag_status()
+    if status_err and status_err.startswith("SESSION_EXPIRED:"):
+        _handle_api_error(status_err)
+        return
+    if rag_state and not rag_state.get("handbook_loaded", True):
+        st.warning(
+            "Handbook not loaded. The RAG index has not been built because no handbook PDF was "
+            "provided. Place an AICTE handbook PDF in `data/handbook/` and ask an admin to reindex."
+        )
+
     question = st.text_input("Ask a question about the AICTE Approval Process Handbook (max 500 chars):")
     c1, c2 = st.columns(2)
     retriever = c1.selectbox("Retriever", ["hybrid", "bm25", "vector"])
@@ -588,7 +598,9 @@ def render_ask_handbook() -> None:
 
         answer = (data or {}).get("answer", "")
         citations = (data or {}).get("citations", [])
-        if "Not found in the handbook" in answer and not citations:
+        if data and not data.get("handbook_loaded", True):
+            st.warning(answer or "Handbook not loaded.")
+        elif "Not found in the handbook" in answer and not citations:
             st.warning("Not found in the handbook.")
         else:
             st.success(answer)

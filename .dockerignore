@@ -1,0 +1,27 @@
+# Virtual environments, git, caches, and secrets
+venv/
+.venv/
+.git/
+.pytest_cache/
+__pycache__/
+**/__pycache__/
+tests/__pycache__/
+*.pyc
+.env
+
+# Runtime and generated data (regenerated or mounted at runtime)
+data/uploads/
+data/cache/
+data/alerts/
+data/audit/
+data/reviews/
+data/users.json
+
+# Generated synthetic PDFs and runtime RAG index/handbook PDFs
+# Keeping static seed JSON/CSVs (mock_aicte_records.json, checklists/, eval_questions.csv)
+data/**/*.pdf
+data/rag/chunks.jsonl
+data/rag/chroma/
+
+# Docs screenshots
+docs/screenshots/

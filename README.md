@@ -207,3 +207,14 @@ Prototype-level authentication (`argon2-cffi` password hashes + short-lived `PyJ
 - **No HTTPS in local mode:** Local uvicorn/Streamlit development runs over plain HTTP; TLS termination via a reverse proxy is required before real deployment.
 - **No MFA:** Password-only login without multi-factor authentication.
 - **File-based user store (`data/users.json`):** Suitable only for small prototype datasets, not concurrent multi-user management.
+
+## Task 10: Containerisation & Deployment (Docker)
+
+Run the single-container setup (internal FastAPI on `127.0.0.1:8000` + Streamlit on port `7860`) locally or deploy to Hugging Face Spaces (Docker SDK):
+
+```powershell
+# Local run with Docker Compose (requires .env with JWT_SECRET set)
+docker compose up --build
+```
+
+See [docs/DEPLOY.md](docs/DEPLOY.md) for Hugging Face Space YAML front matter (`sdk: docker`, `app_port: 7860`), Space Secrets, optional handbook PDF setup, and public demo safety notes. Note that this demo uses synthetic data and a mock issuing-authority registry only.

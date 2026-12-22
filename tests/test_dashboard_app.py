@@ -122,6 +122,11 @@ def _mock_api(monkeypatch, role: str = "officer", institution_id: str | None = N
         "get_reviews",
         lambda institution_id=None: ({"reviews": []}, None),
     )
+    monkeypatch.setattr(
+        api_client,
+        "get_rag_status",
+        lambda: ({"handbook_loaded": True}, None),
+    )
 
 
 def test_streamlit_app_smoke(monkeypatch):

@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 
 from dotenv import load_dotenv
 
@@ -7,17 +8,20 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / ".env")
 
+# Configurable root data directory so Docker volumes can persist runtime state
+DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR / "data")).resolve()
+
 # Directory where uploaded PDF files are stored
-UPLOAD_DIR = BASE_DIR / "data" / "uploads"
+UPLOAD_DIR = DATA_DIR / "uploads"
 
 # Directory containing synthetic institution applications
-SYNTHETIC_APPS_DIR = BASE_DIR / "data" / "synthetic_apps"
+SYNTHETIC_APPS_DIR = DATA_DIR / "synthetic_apps"
 
 # Allowed datasets for validation API
 DATASET_DIRS: dict[str, Path] = {
-    "clean": BASE_DIR / "data" / "synthetic_apps",
-    "noisy": BASE_DIR / "data" / "synthetic_apps_noisy",
-    "holdout": BASE_DIR / "data" / "synthetic_apps_noisy_holdout",
+    "clean": DATA_DIR / "synthetic_apps",
+    "noisy": DATA_DIR / "synthetic_apps_noisy",
+    "holdout": DATA_DIR / "synthetic_apps_noisy_holdout",
 }
 
 
@@ -29,16 +33,17 @@ def resolve_dataset_name(dataset_dir: str | Path) -> str:
             return name
     return resolved.name
 
+
 # Checklist, mock AICTE records, and audit log paths
-CHECKLIST_PATH = BASE_DIR / "data" / "checklists" / "eoa_checklist.json"
-MOCK_RECORDS_PATH = BASE_DIR / "data" / "mock_aicte_records.json"
-MOCK_AUTHORITY_REGISTRY_PATH = BASE_DIR / "data" / "mock_authority_registry.json"
-MOCK_AUTHORITY_TRUTH_PATH = BASE_DIR / "data" / "mock_authority_registry_truth.csv"
-AUDIT_LOG_PATH = BASE_DIR / "data" / "audit" / "audit_log.jsonl"
-ALERTS_LOG_PATH = BASE_DIR / "data" / "alerts" / "alerts.jsonl"
-REVIEWS_LOG_PATH = BASE_DIR / "data" / "reviews" / "reviews.jsonl"
-USERS_FILE_PATH = BASE_DIR / "data" / "users.json"
-OCR_CACHE_DIR = BASE_DIR / "data" / "cache" / "ocr"
+CHECKLIST_PATH = DATA_DIR / "checklists" / "eoa_checklist.json"
+MOCK_RECORDS_PATH = DATA_DIR / "mock_aicte_records.json"
+MOCK_AUTHORITY_REGISTRY_PATH = DATA_DIR / "mock_authority_registry.json"
+MOCK_AUTHORITY_TRUTH_PATH = DATA_DIR / "mock_authority_registry_truth.csv"
+AUDIT_LOG_PATH = DATA_DIR / "audit" / "audit_log.jsonl"
+ALERTS_LOG_PATH = DATA_DIR / "alerts" / "alerts.jsonl"
+REVIEWS_LOG_PATH = DATA_DIR / "reviews" / "reviews.jsonl"
+USERS_FILE_PATH = DATA_DIR / "users.json"
+OCR_CACHE_DIR = DATA_DIR / "cache" / "ocr"
 OCR_CONFIG_VERSION = "ocr-v1"
 
 # Prototype authentication & API hardening settings (Task 9)
@@ -78,8 +83,8 @@ MAX_PDF_PAGES = int(os.environ.get("MAX_PDF_PAGES", "40"))
 EXTRACT_TIME_BUDGET_SECONDS = float(os.environ.get("EXTRACT_TIME_BUDGET_SECONDS", "30.0"))
 
 # RAG handbook paths and retrieval settings
-HANDBOOK_DIR = BASE_DIR / "data" / "handbook"
-RAG_DIR = BASE_DIR / "data" / "rag"
+HANDBOOK_DIR = DATA_DIR / "handbook"
+RAG_DIR = DATA_DIR / "rag"
 RAG_CHUNKS_PATH = RAG_DIR / "chunks.jsonl"
 RAG_CHROMA_DIR = RAG_DIR / "chroma"
 RAG_COLLECTION_NAME = "handbook"
@@ -120,11 +125,19 @@ RULE_HANDBOOK_QUERIES: dict[str, str] = {
     "SUSPICIOUS_VALUE": "land area verification and norms",
 }
 
-# Path to the Tesseract OCR executable (can be overridden via TESSERACT_CMD env var)
-TESSERACT_CMD = os.getenv(
-    "TESSERACT_CMD",
-    r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-)
+def resolve_tesseract_cmd() -> str:
+    """Resolve Tesseract executable: TESSERACT_CMD env -> PATH (shutil.which) -> Windows fallback."""
+    env_cmd = os.environ.get("TESSERACT_CMD", "").strip()
+    if env_cmd:
+        return env_cmd
+    which_cmd = shutil.which("tesseract")
+    if which_cmd:
+        return which_cmd
+    return str(Path("C:/Program Files/Tesseract-OCR/tesseract.exe"))
+
+
+# Path to the Tesseract OCR executable (resolved portably; fails only when OCR is invoked)
+TESSERACT_CMD = resolve_tesseract_cmd()
 
 # Config dictionary of supported label variants per extracted field
 LABEL_VARIANTS: dict[str, list[str]] = {

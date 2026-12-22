@@ -187,8 +187,9 @@ def _run_tesseract_with_psm_selection(image: Image.Image) -> tuple[str, float]:
         try:
             text = pytesseract.image_to_string(image, config=f"--psm {psm}")
         except (pytesseract.TesseractNotFoundError, FileNotFoundError) as exc:
+            tess_cmd = getattr(config, "TESSERACT_CMD", TESSERACT_CMD)
             raise RuntimeError(
-                f"Tesseract OCR is not installed or not found at '{TESSERACT_CMD}'. "
+                f"Tesseract OCR is not installed or not found at '{tess_cmd}'. "
                 "Install Tesseract OCR or set the TESSERACT_CMD environment variable."
             ) from exc
 

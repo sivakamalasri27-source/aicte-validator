@@ -1,7 +1,23 @@
 import pymupdf
 import pytest
 
+from backend.app import config
 from backend.app.core.ocr import extract_text
+
+
+def test_resolve_tesseract_cmd_order(monkeypatch):
+    # 1. Explicit TESSERACT_CMD env var wins
+    monkeypatch.setenv("TESSERACT_CMD", "/custom/bin/tesseract")
+    assert config.resolve_tesseract_cmd() == "/custom/bin/tesseract"
+
+    # 2. Without env var, shutil.which("tesseract") wins (Linux/Docker PATH)
+    monkeypatch.delenv("TESSERACT_CMD", raising=False)
+    monkeypatch.setattr(config.shutil, "which", lambda name: "/usr/bin/tesseract" if name == "tesseract" else None)
+    assert config.resolve_tesseract_cmd() == "/usr/bin/tesseract"
+
+    # 3. Without env var or PATH entry, falls back to Windows default path
+    monkeypatch.setattr(config.shutil, "which", lambda name: None)
+    assert config.resolve_tesseract_cmd().lower().endswith("tesseract.exe")
 
 
 def test_extract_text_from_generated_pdf(tmp_path):

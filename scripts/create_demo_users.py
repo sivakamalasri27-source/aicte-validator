@@ -1,5 +1,6 @@
 """Create synthetic demo users in data/users.json with Argon2 password hashes."""
 
+import argparse
 import os
 from pathlib import Path
 import secrets
@@ -11,7 +12,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from backend.app.auth.users import hash_password, save_users  # noqa: E402
-from backend.app.config import USERS_FILE_PATH  # noqa: E402
+from backend.app import config  # noqa: E402
 
 DEMO_ACCOUNTS = [
     ("admin1", "admin", None, "DEMO_ADMIN_PASSWORD"),
@@ -23,8 +24,8 @@ DEMO_ACCOUNTS = [
 ]
 
 
-def create_demo_users(users_path: Path | None = None) -> list[dict]:
-    """Generate demo user records and print generated random passwords once."""
+def create_demo_users(users_path: Path | None = None, quiet: bool = False) -> list[dict]:
+    """Generate demo user records. When quiet=True, never print passwords to stdout."""
     records: list[dict] = []
     printed: list[tuple[str, str, str | None, str]] = []
 
@@ -44,10 +45,14 @@ def create_demo_users(users_path: Path | None = None) -> list[dict]:
                 "active": True,
             }
         )
-        source_note = "generated randomly (printed once)" if generated else f"from {env_key}"
-        printed.append((username, role, inst_id, f"{raw_pw if generated else '<from-env>'} ({source_note})"))
+        if quiet:
+            pw_info = "<set-from-env>" if not generated else "<random-generated>"
+        else:
+            source_note = "generated randomly (printed once)" if generated else f"from {env_key}"
+            pw_info = f"{raw_pw if generated else '<from-env>'} ({source_note})"
+        printed.append((username, role, inst_id, pw_info))
 
-    target = Path(users_path) if users_path is not None else USERS_FILE_PATH
+    target = Path(users_path) if users_path is not None else Path(config.USERS_FILE_PATH)
     save_users(records, users_path=target)
 
     print(f"Created {len(records)} demo users in {target.name}:")
@@ -59,4 +64,11 @@ def create_demo_users(users_path: Path | None = None) -> list[dict]:
 
 
 if __name__ == "__main__":
-    create_demo_users()
+    parser = argparse.ArgumentParser(description="Create synthetic demo accounts.")
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Do not print any generated passwords to stdout.",
+    )
+    args = parser.parse_args()
+    create_demo_users(quiet=args.quiet)

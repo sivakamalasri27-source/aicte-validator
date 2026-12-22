@@ -1,0 +1,16 @@
+services:
+  aicte-validator:
+    build: .
+    ports:
+      - "7860:7860"
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /app/data
+      API_BASE_URL: http://127.0.0.1:8000
+      PORT: "7860"
+    volumes:
+      - aicte_data:/app/data
+
+volumes:
+  aicte_data:

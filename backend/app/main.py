@@ -51,7 +51,7 @@ from backend.app.auth.users import (
 from backend.app.config import UPLOAD_DIR
 from backend.app.core.ocr import extract_text
 from backend.app.core.pipeline import extract_application
-from backend.app.rag.explain import explain
+from backend.app.rag.explain import explain, is_handbook_loaded
 from backend.app.rag.ingest import ingest_handbook
 from backend.app.schemas import LoginRequest, RagAskRequest, ReviewRequest
 from backend.app.validation.engine import (
@@ -818,6 +818,14 @@ def generate_alerts_for_dataset(
         "created_count": created_count,
         "total_open_alerts": open_count,
     }
+
+
+# Report whether a handbook PDF index has been loaded for RAG
+@app.get("/rag/status")
+def rag_status(
+    current_user: dict = Depends(require_roles("admin", "officer", "institution")),
+):
+    return {"handbook_loaded": is_handbook_loaded()}
 
 
 # Ask a regulatory question against the indexed AICTE handbook

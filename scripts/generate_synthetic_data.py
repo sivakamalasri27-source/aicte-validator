@@ -3,18 +3,20 @@ import csv
 from datetime import date, timedelta
 import io
 import json
+import os
 from pathlib import Path
 import random
 
 from PIL import Image, ImageFilter
 import pymupdf
 
-# Project paths
+# Project paths (respect optional DATA_DIR env var for Docker volume persistence)
 BASE_DIR = Path(__file__).resolve().parents[1]
-RECORDS_PATH = BASE_DIR / "data" / "mock_aicte_records.json"
-OUTPUT_DIR = BASE_DIR / "data" / "synthetic_apps"
-NOISY_OUTPUT_DIR = BASE_DIR / "data" / "synthetic_apps_noisy"
-HOLDOUT_OUTPUT_DIR = BASE_DIR / "data" / "synthetic_apps_noisy_holdout"
+DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR / "data")).resolve()
+RECORDS_PATH = DATA_DIR / "mock_aicte_records.json"
+OUTPUT_DIR = DATA_DIR / "synthetic_apps"
+NOISY_OUTPUT_DIR = DATA_DIR / "synthetic_apps_noisy"
+HOLDOUT_OUTPUT_DIR = DATA_DIR / "synthetic_apps_noisy_holdout"
 ANSWERS_CSV_PATH = OUTPUT_DIR / "answers.csv"
 EXTRACTION_TRUTH_CSV_PATH = OUTPUT_DIR / "extraction_truth.csv"
 

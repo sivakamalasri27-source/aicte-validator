@@ -10,13 +10,14 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from backend.app.config import (  # noqa: E402
+    DATASET_DIRS,
     MOCK_AUTHORITY_REGISTRY_PATH,
     MOCK_AUTHORITY_TRUTH_PATH,
     MOCK_RECORDS_PATH,
 )
 
-ANSWERS_CSV_PATH = BASE_DIR / "data" / "synthetic_apps" / "answers.csv"
-EXTRACTION_TRUTH_PATH = BASE_DIR / "data" / "synthetic_apps" / "extraction_truth.csv"
+ANSWERS_CSV_PATH = DATASET_DIRS["clean"] / "answers.csv"
+EXTRACTION_TRUTH_PATH = DATASET_DIRS["clean"] / "extraction_truth.csv"
 RANDOM_SEED = 42
 
 
