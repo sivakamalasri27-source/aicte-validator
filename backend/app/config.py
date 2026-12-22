@@ -1,8 +1,11 @@
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 # Base project directory (aicte-validator/)
 BASE_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(BASE_DIR / ".env")
 
 # Directory where uploaded PDF files are stored
 UPLOAD_DIR = BASE_DIR / "data" / "uploads"
@@ -34,8 +37,33 @@ MOCK_AUTHORITY_TRUTH_PATH = BASE_DIR / "data" / "mock_authority_registry_truth.c
 AUDIT_LOG_PATH = BASE_DIR / "data" / "audit" / "audit_log.jsonl"
 ALERTS_LOG_PATH = BASE_DIR / "data" / "alerts" / "alerts.jsonl"
 REVIEWS_LOG_PATH = BASE_DIR / "data" / "reviews" / "reviews.jsonl"
+USERS_FILE_PATH = BASE_DIR / "data" / "users.json"
 OCR_CACHE_DIR = BASE_DIR / "data" / "cache" / "ocr"
 OCR_CONFIG_VERSION = "ocr-v1"
+
+# Prototype authentication & API hardening settings (Task 9)
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "60"))
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+UPLOAD_RETENTION_DAYS = int(os.environ.get("UPLOAD_RETENTION_DAYS", "30"))
+AUTH_MAX_FAILED_ATTEMPTS = 5
+AUTH_LOCKOUT_SECONDS = 600  # 10 minutes
+RATE_LIMIT_WINDOW_SECONDS = 60
+RATE_LIMIT_MAX_REQUESTS: dict[str, int] = {
+    "/auth/login": 20,
+    "/upload": 30,
+    "/extract": 30,
+    "/rag/ask": 60,
+}
+
+
+def is_debug_mode() -> bool:
+    return os.environ.get("DEBUG", "false").strip().lower() in ("1", "true", "yes")
+
+
+def get_cors_origins() -> list[str]:
+    raw = os.environ.get("CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501")
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 # Mock authority simulation defaults (seed, outage rate, artificial delay)
 MOCK_AUTHORITY_SEED = 42

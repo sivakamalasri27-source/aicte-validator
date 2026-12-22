@@ -14,6 +14,7 @@ from backend.app.core import ocr as ocr_module
 from backend.app.validation.engine import validate_application
 from backend.app.verification.mock_authority import MockAuthorityService
 from backend.app.verification.service import verify_application
+from tests.conftest import auth_headers
 
 client = TestClient(main_module.app)
 
@@ -103,8 +104,9 @@ def _setup_mini_datasets(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
 
 @pytest.mark.slow
 def test_applications_summary_shape_and_caching():
+    headers = auth_headers("officer")
     main_module._APPLICATIONS_CACHE.clear()
-    resp1 = client.get("/applications?dataset=clean&reference_date=2026-12-10")
+    resp1 = client.get("/applications?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert resp1.status_code == 200
     data1 = resp1.json()
     assert data1["dataset"] == "clean"
@@ -127,19 +129,20 @@ def test_applications_summary_shape_and_caching():
         assert key in row
 
     # Second call uses cache; refresh=true bypasses cache
-    resp2 = client.get("/applications?dataset=clean&reference_date=2026-12-10")
+    resp2 = client.get("/applications?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert resp2.status_code == 200
     assert resp2.json()["cached"] is True
 
-    resp3 = client.get("/applications?dataset=clean&reference_date=2026-12-10&refresh=true")
+    resp3 = client.get("/applications?dataset=clean&reference_date=2026-12-10&refresh=true", headers=headers)
     assert resp3.status_code == 200
     assert resp3.json()["cached"] is False
 
     # Invalid dataset rejected
-    assert client.get("/applications?dataset=evil").status_code == 400
+    assert client.get("/applications?dataset=evil", headers=headers).status_code == 400
 
 
 def test_audit_endpoint_cap_and_ordering(tmp_path, monkeypatch):
+    headers = auth_headers("officer")
     tmp_audit = tmp_path / "audit.jsonl"
     for i in range(215):
         audit_logger.log_validation_run(
@@ -160,19 +163,21 @@ def test_audit_endpoint_cap_and_ordering(tmp_path, monkeypatch):
         ),
     )
 
-    resp = client.get("/audit?limit=500")
+    resp = client.get("/audit?limit=500", headers=headers)
     assert resp.status_code == 200
     entries = resp.json()["entries"]
     assert len(entries) == 200
     assert entries[0]["overall_status"] == "status_214"
 
-    assert client.get("/audit?institution_id=BAD").status_code == 400
+    assert client.get("/audit?institution_id=BAD", headers=headers).status_code == 400
 
 
 def test_reviews_validation_errors():
+    headers = auth_headers("officer")
     # Bad institution_id
     resp_bad_id = client.post(
         "/reviews",
+        headers=headers,
         json={
             "institution_id": "../etc",
             "rule_id": "EXPIRED_DOCUMENT",
@@ -186,6 +191,7 @@ def test_reviews_validation_errors():
     # Over-long comment (> 500 chars)
     resp_long_comment = client.post(
         "/reviews",
+        headers=headers,
         json={
             "institution_id": "SYN-0001",
             "rule_id": "EXPIRED_DOCUMENT",
@@ -199,6 +205,7 @@ def test_reviews_validation_errors():
     # Bad decision value
     resp_bad_decision = client.post(
         "/reviews",
+        headers=headers,
         json={
             "institution_id": "SYN-0001",
             "rule_id": "EXPIRED_DOCUMENT",
@@ -211,6 +218,7 @@ def test_reviews_validation_errors():
 
 
 def test_reviews_write_list_and_audit_entry(tmp_path, monkeypatch):
+    headers = auth_headers("officer")
     tmp_reviews = tmp_path / "reviews.jsonl"
     tmp_audit = tmp_path / "audit.jsonl"
 
@@ -241,6 +249,7 @@ def test_reviews_write_list_and_audit_entry(tmp_path, monkeypatch):
 
     post_resp = client.post(
         "/reviews",
+        headers=headers,
         json={
             "institution_id": "SYN-0006",
             "rule_id": "EXPIRED_DOCUMENT",
@@ -255,13 +264,13 @@ def test_reviews_write_list_and_audit_entry(tmp_path, monkeypatch):
     assert created["institution_id"] == "SYN-0006"
     assert created["decision"] == "confirmed_issue"
 
-    list_resp = client.get("/reviews?institution_id=SYN-0006")
+    list_resp = client.get("/reviews?institution_id=SYN-0006", headers=headers)
     assert list_resp.status_code == 200
     reviews = list_resp.json()["reviews"]
     assert len(reviews) == 1
     assert reviews[0]["id"] == created["id"]
 
-    audit_resp = client.get("/audit?institution_id=SYN-0006")
+    audit_resp = client.get("/audit?institution_id=SYN-0006", headers=headers)
     assert audit_resp.status_code == 200
     audit_entries = audit_resp.json()["entries"]
     assert len(audit_entries) == 1
@@ -271,33 +280,35 @@ def test_reviews_write_list_and_audit_entry(tmp_path, monkeypatch):
 
 @pytest.mark.slow
 def test_alerts_auto_generated_deduplicated_and_lowercase_filter(tmp_path, monkeypatch):
+    headers = auth_headers("officer")
     tmp_alerts = tmp_path / "alerts.jsonl"
     monkeypatch.setattr(alerts_module, "ALERTS_LOG_PATH", tmp_alerts)
 
     # 1. Validating SYN-0006 on clean dataset creates an open expired_document alert
-    val_resp = client.get("/applications/SYN-0006/validate?dataset=clean&reference_date=2026-12-10")
+    val_resp = client.get("/applications/SYN-0006/validate?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert val_resp.status_code == 200
 
     # 2. Lowercase/whitespace filter "  syn-0006 " finds the open expired_document alert
-    get_resp = client.get("/alerts?institution_id=  syn-0006 &status=open")
+    get_resp = client.get("/alerts?institution_id=  syn-0006 &status=open", headers=headers)
     assert get_resp.status_code == 200
     alerts = get_resp.json()["alerts"]
     assert any(a["type"] == "expired_document" and a["status"] == "open" for a in alerts)
 
     # 3. Running POST /alerts/generate twice creates remaining alerts once, then 0 duplicates
-    gen1 = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10")
+    gen1 = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert gen1.status_code == 200
     assert gen1.json()["created_count"] > 0
 
-    gen2 = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10")
+    gen2 = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert gen2.status_code == 200
     assert gen2.json()["created_count"] == 0
 
 
 @pytest.mark.slow
 def test_status_consistency_across_applications_validate_and_verify():
+    headers = auth_headers("officer")
     main_module._APPLICATIONS_CACHE.clear()
-    apps_resp = client.get("/applications?dataset=clean&reference_date=2026-12-10")
+    apps_resp = client.get("/applications?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert apps_resp.status_code == 200
     by_id = {row["institution_id"]: row for row in apps_resp.json()["applications"]}
 
@@ -327,10 +338,12 @@ def test_status_consistency_across_applications_validate_and_verify():
         ("SYN-0001", "manual_review_required", "manual_review_required"),
     ):
         val_data = client.get(
-            f"/applications/{inst_id}/validate?dataset=clean&reference_date=2026-12-10"
+            f"/applications/{inst_id}/validate?dataset=clean&reference_date=2026-12-10",
+            headers=headers,
         ).json()
         ver_data = client.get(
-            f"/applications/{inst_id}/verify?dataset=clean&reference_date=2026-12-10"
+            f"/applications/{inst_id}/verify?dataset=clean&reference_date=2026-12-10",
+            headers=headers,
         ).json()
         for payload in (val_data, ver_data):
             assert payload["overall_status"] == "clear"
@@ -340,11 +353,12 @@ def test_status_consistency_across_applications_validate_and_verify():
 
 @pytest.mark.slow
 def test_alerts_summary_endpoint_and_dataset_filter(tmp_path, monkeypatch):
+    headers = auth_headers("officer")
     tmp_alerts = tmp_path / "alerts.jsonl"
     monkeypatch.setattr(alerts_module, "ALERTS_LOG_PATH", tmp_alerts)
 
     # Generate alerts for clean dataset only (20 alerts)
-    gen = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10")
+    gen = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert gen.status_code == 200
     assert gen.json()["created_count"] == 20
 
@@ -373,11 +387,11 @@ def test_alerts_summary_endpoint_and_dataset_filter(tmp_path, monkeypatch):
         alerts_path=tmp_alerts,
     )
 
-    all_sum = client.get("/alerts/summary").json()
+    all_sum = client.get("/alerts/summary", headers=headers).json()
     assert all_sum["total"] == 22
     assert all_sum["by_type"]["missing_document"] == 4
 
-    clean_sum = client.get("/alerts/summary?dataset=clean&reference_date=2026-12-10").json()
+    clean_sum = client.get("/alerts/summary?dataset=clean&reference_date=2026-12-10", headers=headers).json()
     assert clean_sum["dataset"] == "clean"
     assert clean_sum["total"] == 20
     assert clean_sum["open_count"] == 20
@@ -390,22 +404,22 @@ def test_alerts_summary_endpoint_and_dataset_filter(tmp_path, monkeypatch):
     assert clean_sum["by_severity"] == {"critical": 10, "warning": 7, "info": 3}
 
     # GET /alerts for clean+2026-12-10 matches /alerts/summary and excludes holdout / other date
-    clean_alerts = client.get("/alerts?dataset=clean&reference_date=2026-12-10&status=open").json()["alerts"]
+    clean_alerts = client.get("/alerts?dataset=clean&reference_date=2026-12-10&status=open", headers=headers).json()["alerts"]
     assert len(clean_alerts) == 20
     assert all(a["dataset"] == "clean" and a["reference_date"] == "2026-12-10" for a in clean_alerts)
 
     # GET /applications open_alert_count sums to the exact same 20 clean alerts
     main_module._APPLICATIONS_CACHE.clear()
-    apps_rows = client.get("/applications?dataset=clean&reference_date=2026-12-10").json()["applications"]
+    apps_rows = client.get("/applications?dataset=clean&reference_date=2026-12-10", headers=headers).json()["applications"]
     assert sum(row["open_alert_count"] for row in apps_rows) == clean_sum["open_count"] == len(clean_alerts)
 
     # Re-running generate does not duplicate
-    gen_again = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10")
+    gen_again = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert gen_again.status_code == 200
     assert gen_again.json()["created_count"] == 0
 
-    assert client.get("/alerts/summary?dataset=invalid_ds").status_code == 400
-    assert client.get("/alerts?dataset=invalid_ds").status_code == 400
+    assert client.get("/alerts/summary?dataset=invalid_ds", headers=headers).status_code == 400
+    assert client.get("/alerts?dataset=invalid_ds", headers=headers).status_code == 400
 
 
 def test_purge_legacy_alerts_and_persist_alerts_false(tmp_path, monkeypatch):
@@ -434,9 +448,10 @@ def test_purge_legacy_alerts_and_persist_alerts_false(tmp_path, monkeypatch):
 
 
 def test_applications_summary_shape_and_caching_fast(tmp_path, monkeypatch):
+    headers = auth_headers("officer")
     _setup_mini_datasets(tmp_path, monkeypatch)
 
-    resp1 = client.get("/applications?dataset=clean&reference_date=2026-12-10")
+    resp1 = client.get("/applications?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert resp1.status_code == 200
     data1 = resp1.json()
     assert data1["cached"] is False
@@ -456,21 +471,22 @@ def test_applications_summary_shape_and_caching_fast(tmp_path, monkeypatch):
     ):
         assert key in row
 
-    resp2 = client.get("/applications?dataset=clean&reference_date=2026-12-10")
+    resp2 = client.get("/applications?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert resp2.status_code == 200
     assert resp2.json()["cached"] is True
 
-    resp3 = client.get("/applications?dataset=clean&reference_date=2026-12-10&refresh=true")
+    resp3 = client.get("/applications?dataset=clean&reference_date=2026-12-10&refresh=true", headers=headers)
     assert resp3.status_code == 200
     assert resp3.json()["cached"] is False
 
-    assert client.get("/applications?dataset=evil").status_code == 400
+    assert client.get("/applications?dataset=evil", headers=headers).status_code == 400
 
 
 def test_status_consistency_fast(tmp_path, monkeypatch):
+    headers = auth_headers("officer")
     _setup_mini_datasets(tmp_path, monkeypatch)
 
-    apps_resp = client.get("/applications?dataset=clean&reference_date=2026-12-10")
+    apps_resp = client.get("/applications?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert apps_resp.status_code == 200
     by_id = {row["institution_id"]: row for row in apps_resp.json()["applications"]}
 
@@ -499,10 +515,12 @@ def test_status_consistency_fast(tmp_path, monkeypatch):
         ("SYN-0001", "manual_review_required", "manual_review_required"),
     ):
         val_data = client.get(
-            f"/applications/{inst_id}/validate?dataset=clean&reference_date=2026-12-10"
+            f"/applications/{inst_id}/validate?dataset=clean&reference_date=2026-12-10",
+            headers=headers,
         ).json()
         ver_data = client.get(
-            f"/applications/{inst_id}/verify?dataset=clean&reference_date=2026-12-10"
+            f"/applications/{inst_id}/verify?dataset=clean&reference_date=2026-12-10",
+            headers=headers,
         ).json()
         for payload in (val_data, ver_data):
             assert payload["overall_status"] == "clear"
@@ -511,31 +529,32 @@ def test_status_consistency_fast(tmp_path, monkeypatch):
 
 
 def test_alerts_generate_summary_and_isolation_fast(tmp_path, monkeypatch):
+    headers = auth_headers("officer")
     _setup_mini_datasets(tmp_path, monkeypatch)
 
-    gen_clean = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10")
+    gen_clean = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert gen_clean.status_code == 200
     assert gen_clean.json()["created_count"] > 0
 
     # Generate alerts for holdout too; must remain completely isolated from clean
-    gen_holdout = client.post("/alerts/generate?dataset=holdout&reference_date=2026-12-10")
+    gen_holdout = client.post("/alerts/generate?dataset=holdout&reference_date=2026-12-10", headers=headers)
     assert gen_holdout.status_code == 200
     assert gen_holdout.json()["created_count"] > 0
 
-    clean_sum = client.get("/alerts/summary?dataset=clean&reference_date=2026-12-10").json()
-    clean_alerts = client.get("/alerts?dataset=clean&reference_date=2026-12-10&status=open").json()["alerts"]
-    clean_apps = client.get("/applications?dataset=clean&reference_date=2026-12-10").json()["applications"]
+    clean_sum = client.get("/alerts/summary?dataset=clean&reference_date=2026-12-10", headers=headers).json()
+    clean_alerts = client.get("/alerts?dataset=clean&reference_date=2026-12-10&status=open", headers=headers).json()["alerts"]
+    clean_apps = client.get("/applications?dataset=clean&reference_date=2026-12-10", headers=headers).json()["applications"]
 
     assert len(clean_alerts) == clean_sum["open_count"]
     assert sum(row["open_alert_count"] for row in clean_apps) == clean_sum["open_count"]
     assert all(a["dataset"] == "clean" and a["reference_date"] == "2026-12-10" for a in clean_alerts)
 
     # Lowercase institution_id filter works
-    syn6_alerts = client.get("/alerts?dataset=clean&institution_id=  syn-0006 &status=open").json()["alerts"]
+    syn6_alerts = client.get("/alerts?dataset=clean&institution_id=  syn-0006 &status=open", headers=headers).json()["alerts"]
     assert any(a["type"] == "expired_document" for a in syn6_alerts)
 
     # Re-running generate creates 0 duplicate alerts
-    gen_again = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10")
+    gen_again = client.post("/alerts/generate?dataset=clean&reference_date=2026-12-10", headers=headers)
     assert gen_again.status_code == 200
     assert gen_again.json()["created_count"] == 0
 
@@ -592,19 +611,23 @@ def _make_pdf_bytes(num_pages: int, text_prefix: str = "AICTE Sample Page") -> b
 
 
 def test_pdf_page_limit_rejected_before_ocr_in_upload_and_extract(tmp_path, monkeypatch):
-    monkeypatch.setattr(main_module, "UPLOAD_DIR", tmp_path)
+    headers = auth_headers("officer")
+    upload_dir = tmp_path / "uploads_limit"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(main_module, "UPLOAD_DIR", upload_dir)
     monkeypatch.setattr(config_module, "MAX_PDF_PAGES", 40)
 
     over_limit_bytes = _make_pdf_bytes(41)
 
     upload_resp = client.post(
         "/upload",
+        headers=headers,
         files={"file": ("too_many.pdf", over_limit_bytes, "application/pdf")},
     )
     assert upload_resp.status_code == 400
     assert "41 pages" in upload_resp.json()["detail"]
     assert "40" in upload_resp.json()["detail"]
-    assert list(tmp_path.iterdir()) == []
+    assert list(upload_dir.iterdir()) == []
 
     # Verify extract_text / OCR is never invoked when page limit fails
     def _fail_if_called(*args, **kwargs):
@@ -613,6 +636,7 @@ def test_pdf_page_limit_rejected_before_ocr_in_upload_and_extract(tmp_path, monk
     monkeypatch.setattr(main_module, "extract_text", _fail_if_called)
     extract_resp = client.post(
         "/extract",
+        headers=headers,
         files={"file": ("too_many.pdf", over_limit_bytes, "application/pdf")},
     )
     assert extract_resp.status_code == 400
@@ -620,6 +644,7 @@ def test_pdf_page_limit_rejected_before_ocr_in_upload_and_extract(tmp_path, monk
 
 
 def test_extract_time_budget_enforced(tmp_path, monkeypatch):
+    headers = auth_headers("officer")
     monkeypatch.setattr(main_module, "UPLOAD_DIR", tmp_path)
     monkeypatch.setattr(config_module, "MAX_PDF_PAGES", 40)
     monkeypatch.setattr(config_module, "EXTRACT_TIME_BUDGET_SECONDS", -1.0)
@@ -627,6 +652,7 @@ def test_extract_time_budget_enforced(tmp_path, monkeypatch):
     ok_bytes = _make_pdf_bytes(2)
     resp = client.post(
         "/extract",
+        headers=headers,
         files={"file": ("small.pdf", ok_bytes, "application/pdf")},
     )
     assert resp.status_code == 408

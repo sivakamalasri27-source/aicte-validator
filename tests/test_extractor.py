@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.core.extractor import extract_fields
 from backend.app.main import app
+from tests.conftest import auth_headers
 
 client = TestClient(app)
 
@@ -71,19 +72,20 @@ def test_extract_fields_bad_date_returns_none():
 
 
 def test_application_extract_rejects_invalid_institution_id():
+    headers = auth_headers("officer")
     # Windows backslash traversal and invalid IDs reach the endpoint and must return 400
-    response_backslash = client.get("/applications/..%5Cetc/extract")
+    response_backslash = client.get("/applications/..%5Cetc/extract", headers=headers)
     assert response_backslash.status_code == 400
 
-    response_bad_format = client.get("/applications/INVALID-1/extract")
+    response_bad_format = client.get("/applications/INVALID-1/extract", headers=headers)
     assert response_bad_format.status_code == 400
 
     # Forward-slash traversal "../etc" is blocked by the router (404) or validator (400)
-    response_slash = client.get("/applications/..%2Fetc/extract")
+    response_slash = client.get("/applications/..%2Fetc/extract", headers=headers)
     assert response_slash.status_code in (400, 404)
 
     # Valid format for a non-existent folder returns 404
-    response_missing = client.get("/applications/SYN-9999/extract")
+    response_missing = client.get("/applications/SYN-9999/extract", headers=headers)
     assert response_missing.status_code == 404
 
 

@@ -168,3 +168,42 @@ Save screenshots of the running dashboard in `docs/screenshots/`:
 - `docs/screenshots/application_detail.png`
 - `docs/screenshots/alerts.png`
 - `docs/screenshots/rag.png`
+
+## Task 9: Authentication, Role-Based Access & Secure File Handling (Prototype-Level Controls)
+
+Prototype-level authentication (`argon2-cffi` password hashes + short-lived `PyJWT` HS256 Bearer tokens) and API/upload hardening protect all API and Streamlit dashboard routes. These are **prototype-level controls for demonstration** and are not intended as production-grade security.
+
+### Roles Summary
+
+| Role | Access Scope |
+| --- | --- |
+| `admin` | All endpoints including `GET /admin/users` (read-only) and `POST /rag/reindex`; all dashboard pages including Users |
+| `officer` | All applications, validation, verification, alerts (including generate/resolve), reviews (GET/POST), audit trail, uploads, `/rag/ask` (no `/admin/*` or `/rag/reindex`) |
+| `institution` | Only its linked `institution_id` for extract, validate, verify, alerts (read), and reviews (read), plus uploads/extract check and `/rag/ask` (404 on other institutions; 403 on officer/admin routes) |
+
+### Creating Demo Users & Purging Old Uploads
+
+1. Copy `.env.example` to `.env` and set a strong `JWT_SECRET` (or `DEBUG=true` for local development only).
+2. Create the synthetic demo accounts (`admin1`, `officer1`, `officer2`, and institution users for `SYN-0001`, `SYN-0006`, `SYN-0016`) in `data/users.json`:
+   ```powershell
+   python scripts/create_demo_users.py
+   ```
+   Passwords are read from `DEMO_*_PASSWORD` environment variables if set, or generated randomly and printed once.
+3. Purge uploads older than retention (`UPLOAD_RETENTION_DAYS`, default `30`):
+   ```powershell
+   python scripts/purge_uploads.py --days 30
+   ```
+
+### Environment Variables (See `.env.example`)
+- `JWT_SECRET`: Required non-default signing key unless `DEBUG=true`
+- `JWT_EXPIRE_MINUTES`: Token lifetime in minutes (default `60`)
+- `DEBUG`: `true` / `false` (enables `/docs`, `/openapi.json`, stack traces, and ephemeral dev key)
+- `CORS_ORIGINS`: Comma-separated allowed origins (default `http://localhost:8501,http://127.0.0.1:8501`)
+- `UPLOAD_RETENTION_DAYS`: Days to keep uploaded PDFs before purge (default `30`)
+
+### Known Limitations
+- **In-memory rate limiting & lockout:** Counters reset on process restart and do not share state across multiple workers.
+- **JWT without refresh or revocation:** Tokens stay valid until `exp` without a server-side deny-list or refresh token flow.
+- **No HTTPS in local mode:** Local uvicorn/Streamlit development runs over plain HTTP; TLS termination via a reverse proxy is required before real deployment.
+- **No MFA:** Password-only login without multi-factor authentication.
+- **File-based user store (`data/users.json`):** Suitable only for small prototype datasets, not concurrent multi-user management.

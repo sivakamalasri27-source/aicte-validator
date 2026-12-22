@@ -7,7 +7,7 @@ from frontend import api_client
 APP_PATH = Path(__file__).resolve().parents[1] / "frontend" / "streamlit_app.py"
 
 
-def _mock_api(monkeypatch):
+def _mock_api(monkeypatch, role: str = "officer", institution_id: str | None = None):
     sample_apps = [
         {
             "institution_id": "SYN-0001",
@@ -33,7 +33,28 @@ def _mock_api(monkeypatch):
         },
     ]
 
+    user_obj = {
+        "username": f"{role}_demo",
+        "role": role,
+        "institution_id": institution_id,
+        "active": True,
+    }
+
     monkeypatch.setattr(api_client, "get_health", lambda: ({"status": "ok"}, None))
+    monkeypatch.setattr(
+        api_client,
+        "login",
+        lambda username, password: (
+            {"access_token": "mock.jwt.token", "token_type": "bearer", "user": user_obj},
+            None,
+        ),
+    )
+    monkeypatch.setattr(api_client, "get_me", lambda: (user_obj, None))
+    monkeypatch.setattr(
+        api_client,
+        "get_admin_users",
+        lambda: ({"users": [user_obj]}, None),
+    )
     monkeypatch.setattr(
         api_client,
         "get_applications",
@@ -104,17 +125,31 @@ def _mock_api(monkeypatch):
 
 
 def test_streamlit_app_smoke(monkeypatch):
-    _mock_api(monkeypatch)
+    _mock_api(monkeypatch, role="officer")
 
     at = AppTest.from_file(APP_PATH, default_timeout=10)
     at.run()
     assert not at.exception
 
+    # Starts unauthenticated on Sign In screen
+    assert any(sub.value == "Sign In" for sub in at.subheader)
+
     # Permanent advisory banner must be visible
     info_values = [el.value for el in at.info]
     assert any("AI-assisted decision support" in val for val in info_values)
 
-    # Switch through other pages cleanly
+    # Sign in cleanly through the form
+    at.text_input[0].set_value("officer1")
+    at.text_input[1].set_value("pw")
+    at.button(key="FormSubmitter:login_form-Sign In").click().run()
+    assert not at.exception
+    assert at.session_state["auth_token"] == "mock.jwt.token"
+
+    # Officer sees all pages except Users and My Application
+    nav_options = list(at.sidebar.radio[0].options)
+    assert "Users" not in nav_options
+    assert "My Application" not in nav_options
+
     for target_page in (
         "Applications",
         "Application Detail",
@@ -128,9 +163,11 @@ def test_streamlit_app_smoke(monkeypatch):
 
 
 def test_streamlit_overview_and_alerts_summary(monkeypatch):
-    _mock_api(monkeypatch)
+    _mock_api(monkeypatch, role="officer")
 
     at = AppTest.from_file(APP_PATH, default_timeout=10)
+    at.session_state["auth_token"] = "mock.jwt.token"
+    at.session_state["auth_user"] = {"username": "officer1", "role": "officer", "institution_id": None}
     at.run()
     assert not at.exception
 
@@ -148,3 +185,46 @@ def test_streamlit_overview_and_alerts_summary(monkeypatch):
     assert alert_metrics["Alerts (clean)"] == "2"
     assert alert_metrics["Open"] == "2"
     assert alert_metrics["Critical"] == "1"
+
+
+def test_streamlit_roles_and_expired_token(monkeypatch):
+    # Institution user sees only My Application, Check a New Document, Ask the Handbook
+    _mock_api(monkeypatch, role="institution", institution_id="SYN-0001")
+    at_inst = AppTest.from_file(APP_PATH, default_timeout=10)
+    at_inst.session_state["auth_token"] = "mock.jwt.token"
+    at_inst.session_state["auth_user"] = {
+        "username": "inst_syn0001",
+        "role": "institution",
+        "institution_id": "SYN-0001",
+    }
+    at_inst.run()
+    assert not at_inst.exception
+    assert list(at_inst.sidebar.radio[0].options) == [
+        "My Application",
+        "Check a New Document",
+        "Ask the Handbook",
+    ]
+
+    # Admin user sees Users page cleanly
+    _mock_api(monkeypatch, role="admin")
+    at_admin = AppTest.from_file(APP_PATH, default_timeout=10)
+    at_admin.session_state["auth_token"] = "mock.jwt.token"
+    at_admin.session_state["auth_user"] = {"username": "admin1", "role": "admin", "institution_id": None}
+    at_admin.run()
+    assert "Users" in list(at_admin.sidebar.radio[0].options)
+    at_admin.sidebar.radio[0].set_value("Users").run()
+    assert not at_admin.exception
+
+    # Expired token returns to login page with a friendly message
+    monkeypatch.setattr(
+        api_client,
+        "get_applications",
+        lambda *args, **kwargs: (None, "SESSION_EXPIRED: Authentication token has expired."),
+    )
+    at_exp = AppTest.from_file(APP_PATH, default_timeout=10)
+    at_exp.session_state["auth_token"] = "expired.token"
+    at_exp.session_state["auth_user"] = {"username": "officer1", "role": "officer", "institution_id": None}
+    at_exp.run()
+    assert not at_exp.exception
+    assert any(sub.value == "Sign In" for sub in at_exp.subheader)
+    assert any("expired" in w.value.lower() for w in at_exp.warning)

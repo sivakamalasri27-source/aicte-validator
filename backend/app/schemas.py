@@ -38,7 +38,7 @@ class RagAskRequest(BaseModel):
 
 
 class ReviewRequest(BaseModel):
-    """Request payload for POST /reviews (officer review action on a finding)."""
+    """Request payload for POST /reviews (reviewer identity comes from authenticated token)."""
 
     institution_id: str
     finding_id: str | None = None
@@ -46,4 +46,20 @@ class ReviewRequest(BaseModel):
     document_id: str | None = None
     decision: str
     comment: str = ""
-    reviewer: str
+    reviewer: str = ""
+
+
+class LoginRequest(BaseModel):
+    """Credentials payload for POST /auth/login."""
+
+    username: str
+    password: str
+
+
+class UserPublic(BaseModel):
+    """Sanitized user view without password hash."""
+
+    username: str
+    role: Literal["admin", "officer", "institution"]
+    institution_id: str | None = None
+    active: bool = True

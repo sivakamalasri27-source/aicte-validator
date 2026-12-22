@@ -9,9 +9,13 @@ data/rag/
 data/alerts/
 data/reviews/
 data/cache/
+data/users.json
 
 data/synthetic_apps*/**/*.pdf
 
 data/handbook/*.pdf
 
 data/handbook/*.pdf
+
+data/audit/
+data/reviews/

@@ -26,7 +26,7 @@ STATUS_EXPLANATION_CAPTION = (
     "not found, unavailable, or pending -> MANUAL REVIEW REQUIRED) and drives Overview counts."
 )
 
-PAGES = [
+OFFICER_PAGES = [
     "Overview",
     "Applications",
     "Application Detail",
@@ -35,6 +35,43 @@ PAGES = [
     "Ask the Handbook",
     "Check a New Document",
 ]
+ADMIN_PAGES = OFFICER_PAGES + ["Users"]
+INSTITUTION_PAGES = [
+    "My Application",
+    "Check a New Document",
+    "Ask the Handbook",
+]
+
+
+def _pages_for_role(role: str) -> list[str]:
+    if role == "admin":
+        return ADMIN_PAGES
+    if role == "officer":
+        return OFFICER_PAGES
+    if role == "institution":
+        return INSTITUTION_PAGES
+    return []
+
+
+def _clear_auth_session(notice: str | None = None) -> None:
+    st.session_state.pop("auth_token", None)
+    st.session_state.pop("auth_user", None)
+    st.session_state.pop("nav_page", None)
+    api_client.set_auth_token(None)
+    if notice:
+        st.session_state["auth_notice"] = notice
+
+
+def _handle_api_error(err: str | None) -> bool:
+    """Show friendly error or redirect back to Login when session token expires."""
+    if not err:
+        return False
+    if err.startswith("SESSION_EXPIRED:"):
+        _clear_auth_session("Your session has expired or is invalid. Please log in again.")
+        st.rerun()
+        return True
+    st.error(err)
+    return True
 
 REVIEW_DECISIONS = [
     "confirmed_issue",
@@ -82,8 +119,7 @@ def _load_applications(dataset: str, ref_date: str) -> tuple[list[dict], str | N
 def render_overview(dataset: str, ref_date: str) -> None:
     st.subheader("Overview")
     apps, err = _load_applications(dataset, ref_date)
-    if err:
-        st.error(err)
+    if _handle_api_error(err):
         return
 
     if not apps:
@@ -168,8 +204,7 @@ def render_overview(dataset: str, ref_date: str) -> None:
 def render_applications(dataset: str, ref_date: str) -> None:
     st.subheader("Applications")
     apps, err = _load_applications(dataset, ref_date)
-    if err:
-        st.error(err)
+    if _handle_api_error(err):
         return
 
     st.caption(STATUS_EXPLANATION_CAPTION)
@@ -234,28 +269,19 @@ def render_applications(dataset: str, ref_date: str) -> None:
         st.rerun()
 
 
-def render_application_detail(dataset: str, ref_date: str) -> None:
-    st.subheader("Application Detail")
-    apps, apps_err = _load_applications(dataset, ref_date)
-    if apps_err:
-        st.error(apps_err)
-        inst_ids = [f"SYN-{i:04d}" for i in range(1, 21)]
-    else:
-        inst_ids = [a["institution_id"] for a in apps] or [f"SYN-{i:04d}" for i in range(1, 21)]
-
-    default_inst = st.session_state.get("selected_institution", inst_ids[0])
-    default_idx = inst_ids.index(default_inst) if default_inst in inst_ids else 0
-    inst_id = st.selectbox("Institution ID", inst_ids, index=default_idx)
-    st.session_state["selected_institution"] = inst_id
-
+def _render_institution_detail_view(
+    inst_id: str,
+    dataset: str,
+    ref_date: str,
+    allow_review_write: bool,
+) -> None:
     extract_data, ext_err = api_client.extract_application(inst_id, dataset=dataset)
     val_data, val_err = api_client.validate_application(inst_id, dataset, ref_date, verify=False)
     ver_data, ver_err = api_client.verify_application(inst_id, dataset, ref_date)
     rev_data, rev_err = api_client.get_reviews(inst_id)
 
     for err in (ext_err, val_err, ver_err, rev_err):
-        if err:
-            st.error(err)
+        _handle_api_error(err)
 
     if val_data:
         val_overall = val_data["overall_status"]
@@ -368,31 +394,66 @@ def render_application_detail(dataset: str, ref_date: str) -> None:
                                 f"- `{r['decision']}` by **{r['reviewer']}** ({r['timestamp']}): {r['comment']}"
                             )
 
-                    with st.form(key=f"review_form_{finding_key}"):
-                        fc1, fc2 = st.columns(2)
-                        decision = fc1.selectbox("Decision", REVIEW_DECISIONS, key=f"dec_{finding_key}")
-                        reviewer = fc2.text_input("Reviewer Name", value="AICTE Officer", key=f"rev_{finding_key}")
-                        comment = st.text_area("Comment (max 500 chars)", max_chars=500, key=f"com_{finding_key}")
-                        submitted = st.form_submit_button("Submit Review")
-                        if submitted:
-                            if not reviewer.strip():
-                                st.error("Reviewer name is required.")
-                            elif len(comment.strip()) > 500:
-                                st.error("Comment must not exceed 500 characters.")
-                            else:
-                                _, post_err = api_client.post_review(
-                                    institution_id=inst_id,
-                                    decision=decision,
-                                    reviewer=reviewer.strip(),
-                                    comment=comment.strip(),
-                                    rule_id=rule_id,
-                                    document_id=doc_id,
-                                )
-                                if post_err:
-                                    st.error(post_err)
+                    if allow_review_write:
+                        auth_user = st.session_state.get("auth_user") or {}
+                        with st.form(key=f"review_form_{finding_key}"):
+                            decision = st.selectbox("Decision", REVIEW_DECISIONS, key=f"dec_{finding_key}")
+                            st.caption(f"Reviewer identity recorded as: `{auth_user.get('username', '')}`")
+                            comment = st.text_area("Comment (max 500 chars)", max_chars=500, key=f"com_{finding_key}")
+                            submitted = st.form_submit_button("Submit Review")
+                            if submitted:
+                                if len(comment.strip()) > 500:
+                                    st.error("Comment must not exceed 500 characters.")
                                 else:
-                                    st.success("Review recorded.")
-                                    st.rerun()
+                                    _, post_err = api_client.post_review(
+                                        institution_id=inst_id,
+                                        decision=decision,
+                                        comment=comment.strip(),
+                                        rule_id=rule_id,
+                                        document_id=doc_id,
+                                    )
+                                    if not _handle_api_error(post_err):
+                                        st.success("Review recorded.")
+                                        st.rerun()
+
+
+def render_application_detail(dataset: str, ref_date: str) -> None:
+    st.subheader("Application Detail")
+    inst_ids = [f"SYN-{i:04d}" for i in range(1, 21)]
+    apps, apps_err = _load_applications(dataset, ref_date)
+    if apps_err:
+        _handle_api_error(apps_err)
+    elif apps:
+        inst_ids = [a["institution_id"] for a in apps]
+
+    default_inst = st.session_state.get("selected_institution", inst_ids[0])
+    default_idx = inst_ids.index(default_inst) if default_inst in inst_ids else 0
+    inst_id = st.selectbox("Institution ID", inst_ids, index=default_idx)
+    st.session_state["selected_institution"] = inst_id
+    _render_institution_detail_view(inst_id, dataset, ref_date, allow_review_write=True)
+
+
+def render_my_application(dataset: str, ref_date: str, institution_id: str) -> None:
+    st.subheader(f"My Application ({institution_id})")
+    _render_institution_detail_view(institution_id, dataset, ref_date, allow_review_write=False)
+
+    st.markdown("### Alerts for My Institution")
+    alerts_data, alerts_err = api_client.get_alerts(
+        institution_id=institution_id,
+        dataset=dataset,
+        reference_date=ref_date,
+    )
+    if _handle_api_error(alerts_err):
+        return
+    alerts = (alerts_data or {}).get("alerts", [])
+    if not alerts:
+        st.info("No alerts recorded for your institution.")
+    else:
+        for alert in alerts:
+            st.write(
+                f"- {severity_label(alert.get('severity', 'info'))} | `{alert.get('type')}` | "
+                f"{status_label(alert.get('status', 'open'))}: {alert.get('message', '')}"
+            )
 
 
 def render_alerts(dataset: str, ref_date: str) -> None:
@@ -401,9 +462,7 @@ def render_alerts(dataset: str, ref_date: str) -> None:
 
     if st.button("Generate alerts"):
         gen_data, gen_err = api_client.generate_alerts(dataset, ref_date)
-        if gen_err:
-            st.error(gen_err)
-        else:
+        if not _handle_api_error(gen_err):
             created = (gen_data or {}).get("created_count", 0)
             st.success(f"Generated {created} new alert(s) for `{dataset}` ({ref_date}).")
 
@@ -412,6 +471,9 @@ def render_alerts(dataset: str, ref_date: str) -> None:
         reference_date=ref_date,
     )
     if sum_err:
+        if sum_err.startswith("SESSION_EXPIRED:"):
+            _handle_api_error(sum_err)
+            return
         st.warning(f"Alert summary unavailable: {sum_err}")
     elif summary_data:
         by_sev = summary_data.get("by_severity", {})
@@ -442,8 +504,7 @@ def render_alerts(dataset: str, ref_date: str) -> None:
         dataset=dataset,
         reference_date=ref_date,
     )
-    if err:
-        st.error(err)
+    if _handle_api_error(err):
         return
 
     alerts = (data or {}).get("alerts", [])
@@ -469,9 +530,7 @@ def render_alerts(dataset: str, ref_date: str) -> None:
                 if alert.get("status") == "open":
                     if st.button("Resolve", key=f"resolve_{alert['id']}"):
                         _, res_err = api_client.resolve_alert(alert["id"])
-                        if res_err:
-                            st.error(res_err)
-                        else:
+                        if not _handle_api_error(res_err):
                             st.success("Alert resolved.")
                             st.rerun()
 
@@ -483,8 +542,7 @@ def render_audit_trail() -> None:
     limit = c2.number_input("Max Entries", min_value=1, max_value=200, value=50)
 
     data, err = api_client.get_audit(institution_id=inst_filter or None, limit=int(limit))
-    if err:
-        st.error(err)
+    if _handle_api_error(err):
         return
 
     entries = (data or {}).get("entries", [])
@@ -495,6 +553,8 @@ def render_audit_trail() -> None:
     rows = [
         {
             "Timestamp": e.get("timestamp"),
+            "Username": e.get("username"),
+            "Role": e.get("role"),
             "Institution ID": e.get("institution_id"),
             "Dataset": e.get("dataset"),
             "Status": e.get("overall_status"),
@@ -523,8 +583,7 @@ def render_ask_handbook() -> None:
             return
 
         data, err = api_client.ask_rag(question.strip(), mode=mode, retriever=retriever)
-        if err:
-            st.error(err)
+        if _handle_api_error(err):
             return
 
         answer = (data or {}).get("answer", "")
@@ -555,8 +614,7 @@ def render_upload_check() -> None:
 
     if st.button("Extract Text & Check OCR"):
         data, err = api_client.extract_uploaded_pdf(uploaded.name, file_bytes)
-        if err:
-            st.error(err)
+        if _handle_api_error(err):
             return
 
         st.success(f"Processed `{data.get('filename')}` ({data.get('total_pages')} page(s)).")
@@ -568,10 +626,50 @@ def render_upload_check() -> None:
                 st.text(page.get("text", ""))
 
 
+def render_users() -> None:
+    st.subheader("Users (Read-Only)")
+    data, err = api_client.get_admin_users()
+    if _handle_api_error(err):
+        return
+    users = (data or {}).get("users", [])
+    if not users:
+        st.info("No users found.")
+        return
+    st.dataframe(pd.DataFrame(users), use_container_width=True, hide_index=True)
+
+
+def render_login() -> None:
+    st.subheader("Sign In")
+    notice = st.session_state.pop("auth_notice", None)
+    if notice:
+        st.warning(notice)
+
+    with st.form("login_form"):
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Sign In")
+        if submitted:
+            if not username.strip() or not password:
+                st.error("Please enter both username and password.")
+                return
+            data, err = api_client.login(username.strip(), password)
+            if err or not data:
+                st.error(err or "Invalid username or password")
+                return
+            st.session_state["auth_token"] = data["access_token"]
+            st.session_state["auth_user"] = data["user"]
+            api_client.set_auth_token(data["access_token"])
+            st.rerun()
+
+
 def main() -> None:
     st.set_page_config(page_title="AICTE Officer Decision-Support Dashboard", layout="wide")
     st.title("AICTE Application Validation Dashboard")
     st.info(ADVISORY_BANNER)
+
+    token = st.session_state.get("auth_token")
+    api_client.set_auth_token(token)
+    auth_user = st.session_state.get("auth_user")
 
     with st.sidebar:
         st.header("Controls")
@@ -581,16 +679,32 @@ def main() -> None:
         else:
             st.success("🟢 API Online")
 
-        dataset = st.selectbox("Dataset", ["clean", "noisy", "holdout"], index=0)
-        ref_date = st.text_input("Reference Date (YYYY-MM-DD)", value="2026-12-10")
-        if st.button("Refresh Data"):
-            st.session_state["force_refresh"] = True
-            st.rerun()
+        if not token or not auth_user:
+            st.info("Not signed in.")
+        else:
+            st.markdown(f"**User:** `{auth_user.get('username')}`")
+            st.markdown(f"**Role:** `{auth_user.get('role')}`")
+            if auth_user.get("institution_id"):
+                st.markdown(f"**Institution:** `{auth_user.get('institution_id')}`")
+            if st.button("Logout"):
+                _clear_auth_session("Signed out.")
+                st.rerun()
 
-        default_nav = st.session_state.get("nav_page", "Overview")
-        nav_idx = PAGES.index(default_nav) if default_nav in PAGES else 0
-        page = st.radio("Navigation", PAGES, index=nav_idx)
-        st.session_state["nav_page"] = page
+            dataset = st.selectbox("Dataset", ["clean", "noisy", "holdout"], index=0)
+            ref_date = st.text_input("Reference Date (YYYY-MM-DD)", value="2026-12-10")
+            if st.button("Refresh Data"):
+                st.session_state["force_refresh"] = True
+                st.rerun()
+
+            allowed_pages = _pages_for_role(auth_user.get("role", ""))
+            default_nav = st.session_state.get("nav_page", allowed_pages[0] if allowed_pages else "")
+            nav_idx = allowed_pages.index(default_nav) if default_nav in allowed_pages else 0
+            page = st.radio("Navigation", allowed_pages, index=nav_idx)
+            st.session_state["nav_page"] = page
+
+    if not token or not auth_user:
+        render_login()
+        return
 
     if page == "Overview":
         render_overview(dataset, ref_date)
@@ -598,6 +712,8 @@ def main() -> None:
         render_applications(dataset, ref_date)
     elif page == "Application Detail":
         render_application_detail(dataset, ref_date)
+    elif page == "My Application":
+        render_my_application(dataset, ref_date, auth_user.get("institution_id", ""))
     elif page == "Alerts":
         render_alerts(dataset, ref_date)
     elif page == "Audit Trail":
@@ -606,6 +722,8 @@ def main() -> None:
         render_ask_handbook()
     elif page == "Check a New Document":
         render_upload_check()
+    elif page == "Users":
+        render_users()
 
 
 if __name__ == "__main__":

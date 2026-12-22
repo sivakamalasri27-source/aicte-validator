@@ -6,6 +6,7 @@ from backend.app.main import app
 from backend.app.rag.explain import NOT_FOUND_MESSAGE, explain
 from backend.app.rag.ingest import chunk_pages
 from backend.app.rag.retriever import HandbookRetriever
+from tests.conftest import auth_headers
 
 client = TestClient(app)
 HAS_HANDBOOK_INDEX = RAG_CHUNKS_PATH.is_file()
@@ -104,10 +105,11 @@ def test_explain_threshold_returns_not_found():
 
 
 def test_rag_ask_rejects_empty_and_overlong_questions():
-    resp_empty = client.post("/rag/ask", json={"question": "   "})
+    headers = auth_headers("officer")
+    resp_empty = client.post("/rag/ask", json={"question": "   "}, headers=headers)
     assert resp_empty.status_code == 400
 
-    resp_too_long = client.post("/rag/ask", json={"question": "a" * 501})
+    resp_too_long = client.post("/rag/ask", json={"question": "a" * 501}, headers=headers)
     assert resp_too_long.status_code == 400
 
 
@@ -125,6 +127,7 @@ def test_rag_ask_rejects_empty_and_overlong_questions():
 def test_rag_out_of_scope_questions_return_not_found(question):
     resp = client.post(
         "/rag/ask",
+        headers=auth_headers("officer"),
         json={"question": question, "mode": "extractive", "retriever": "hybrid"},
     )
     assert resp.status_code == 200
@@ -147,6 +150,7 @@ def test_rag_out_of_scope_questions_return_not_found(question):
 def test_rag_in_scope_questions_return_expected_citation_pages(question, expected_pages):
     resp = client.post(
         "/rag/ask",
+        headers=auth_headers("officer"),
         json={"question": question, "mode": "extractive", "retriever": "hybrid"},
     )
     assert resp.status_code == 200

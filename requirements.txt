@@ -12,3 +12,6 @@ httpx
 chromadb
 rank-bm25
 python-dotenv
+argon2-cffi
+PyJWT
+pytest-timeout

@@ -8,6 +8,7 @@ from backend.app.alerts.alerts import (
     resolve_alert,
 )
 from backend.app.main import app
+from tests.conftest import auth_headers
 from backend.app.validation.rules import check_verification_status
 from backend.app.verification.mock_authority import (
     MOCK_SOURCE_LABEL,
@@ -176,8 +177,9 @@ def test_alert_generation_for_each_type_and_duplicate_suppression(tmp_path):
 
 
 def test_verify_endpoint_rejects_path_traversal_and_invalid_dataset():
-    assert client.get("/applications/..%5Cetc/verify").status_code == 400
-    assert client.get("/applications/INVALID-1/verify").status_code == 400
-    assert client.get("/applications/..%2Fetc/verify").status_code in (400, 404)
-    assert client.get("/applications/SYN-0001/verify?dataset=evil").status_code == 400
-    assert client.get("/applications/SYN-0001/validate?dataset=evil").status_code == 400
+    headers = auth_headers("officer")
+    assert client.get("/applications/..%5Cetc/verify", headers=headers).status_code == 400
+    assert client.get("/applications/INVALID-1/verify", headers=headers).status_code == 400
+    assert client.get("/applications/..%2Fetc/verify", headers=headers).status_code in (400, 404)
+    assert client.get("/applications/SYN-0001/verify?dataset=evil", headers=headers).status_code == 400
+    assert client.get("/applications/SYN-0001/validate?dataset=evil", headers=headers).status_code == 400

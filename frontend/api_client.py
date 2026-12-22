@@ -3,6 +3,13 @@ import os
 import httpx
 
 DEFAULT_TIMEOUT = 30.0
+_AUTH_TOKEN: str | None = None
+
+
+def set_auth_token(token: str | None) -> None:
+    """Set the Bearer JWT sent on subsequent API client requests."""
+    global _AUTH_TOKEN
+    _AUTH_TOKEN = token
 
 
 def get_base_url() -> str:
@@ -20,6 +27,7 @@ def _request(
 ) -> tuple[dict | None, str | None]:
     """Execute an HTTP request and return (data, friendly_error_message)."""
     url = f"{get_base_url()}{path}"
+    headers = {"Authorization": f"Bearer {_AUTH_TOKEN}"} if _AUTH_TOKEN else None
     try:
         with httpx.Client(timeout=timeout) as client:
             resp = client.request(
@@ -28,6 +36,7 @@ def _request(
                 params=params,
                 json=json_body,
                 files=files,
+                headers=headers,
             )
     except httpx.TimeoutException:
         return None, f"Request timed out after {int(timeout)}s calling {method} {path}."
@@ -41,6 +50,8 @@ def _request(
             detail = payload.get("detail") or str(payload)
         except Exception:
             detail = resp.text.strip()
+        if resp.status_code == 401 and path != "/auth/login":
+            return None, f"SESSION_EXPIRED: {detail}"
         return None, f"API error {resp.status_code} on {method} {path}: {detail}"
 
     try:
@@ -51,6 +62,22 @@ def _request(
 
 def get_health() -> tuple[dict | None, str | None]:
     return _request("GET", "/health", timeout=5.0)
+
+
+def login(username: str, password: str) -> tuple[dict | None, str | None]:
+    return _request(
+        "POST",
+        "/auth/login",
+        json_body={"username": username, "password": password},
+    )
+
+
+def get_me() -> tuple[dict | None, str | None]:
+    return _request("GET", "/auth/me")
+
+
+def get_admin_users() -> tuple[dict | None, str | None]:
+    return _request("GET", "/admin/users")
 
 
 def get_applications(
@@ -120,8 +147,8 @@ def get_reviews(institution_id: str | None = None) -> tuple[dict | None, str | N
 def post_review(
     institution_id: str,
     decision: str,
-    reviewer: str,
-    comment: str,
+    reviewer: str = "",
+    comment: str = "",
     finding_id: str | None = None,
     rule_id: str | None = None,
     document_id: str | None = None,
