@@ -11,8 +11,10 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from backend.app.auth.users import hash_password, save_users  # noqa: E402
 from backend.app import config  # noqa: E402
+from backend.app.auth.users import hash_password, save_users  # noqa: E402
+
+config.load_project_env()
 
 DEMO_ACCOUNTS = [
     ("admin1", "admin", None, "DEMO_ADMIN_PASSWORD"),

@@ -11,8 +11,10 @@ from backend.app import config as config_module
 from backend.app import main as main_module
 from backend.app.audit import logger as audit_logger
 from backend.app.auth import security as security_module
+from backend.app.auth import users as users_module
 from scripts.create_demo_users import create_demo_users
 from scripts.purge_uploads import purge_old_uploads
+from scripts.setup_local_env import DEMO_PASSWORD_KEYS, setup_local_env
 from tests.conftest import _TEST_PASSWORD, auth_headers
 
 client = TestClient(main_module.app)
@@ -358,3 +360,106 @@ def test_security_headers_rate_limit_and_audit_events(monkeypatch):
     assert client.post("/auth/login", json={"username": "officer1", "password": "bad"}).status_code == 401
     assert client.post("/auth/login", json={"username": "officer1", "password": "bad"}).status_code == 401
     assert client.post("/auth/login", json={"username": "officer1", "password": "bad"}).status_code == 429
+
+
+def test_load_project_env_respects_override_false(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "JWT_SECRET=from-dotenv-file\nCORS_ORIGINS=http://from-dotenv:8501\n",
+        encoding="utf-8",
+    )
+
+    # Loaded when not already set in process environment
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.setenv("CORS_ORIGINS", "http://real-env:9999")
+    assert config_module.load_project_env(env_file) is True
+    assert os.environ["JWT_SECRET"] == "from-dotenv-file"
+    # Real environment variable wins over .env
+    assert os.environ["CORS_ORIGINS"] == "http://real-env:9999"
+
+
+def test_missing_jwt_secret_error_points_to_setup_local_env(monkeypatch):
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.setenv("DEBUG", "false")
+    with pytest.raises(RuntimeError) as exc_info:
+        with TestClient(main_module.app):
+            pass
+    msg = str(exc_info.value)
+    assert "setup_local_env.py" in msg
+    assert "JWT_SECRET" in msg
+    assert "changeme" not in msg.lower()
+
+
+def test_setup_local_env_idempotent_safe_and_refuses_tracked(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / ".env.example").write_text(
+        "JWT_SECRET=\nDEBUG=\nDEMO_ADMIN_PASSWORD=\n",
+        encoding="utf-8",
+    )
+
+    # Prevent real os.environ values from masking or mixing during --create-users check
+    for k in ("JWT_SECRET", "DEBUG", *DEMO_PASSWORD_KEYS):
+        monkeypatch.delenv(k, raising=False)
+
+    users_out = proj / "users.json"
+    res1 = setup_local_env(project_root=proj, create_users=True, users_path=users_out)
+    out1 = capsys.readouterr().out
+
+    env_text1 = (proj / ".env").read_text(encoding="utf-8")
+    env_map1 = dict(
+        line.split("=", 1)
+        for line in env_text1.splitlines()
+        if line.strip() and not line.startswith("#") and "=" in line
+    )
+
+    assert len(env_map1["JWT_SECRET"]) >= 48
+    assert env_map1["DEBUG"] == "true"
+    for k in DEMO_PASSWORD_KEYS:
+        assert len(env_map1[k]) >= 16
+        # Secret values must never be printed
+        assert env_map1[k] not in out1
+    assert env_map1["JWT_SECRET"] not in out1
+    assert "Open .env to see the demo passwords" in out1
+
+    # Demo users created from the generated .env passwords without printing them
+    assert users_out.is_file()
+    admin_rec = users_module.get_user("admin1", users_path=users_out)
+    assert admin_rec is not None
+    assert users_module.verify_password(env_map1["DEMO_ADMIN_PASSWORD"], admin_rec["password_hash"])
+
+    # Second run is idempotent and leaves .env byte-for-byte identical
+    res2 = setup_local_env(project_root=proj)
+    capsys.readouterr()
+    assert res2["created_keys"] == []
+    assert (proj / ".env").read_text(encoding="utf-8") == env_text1
+
+    # Does not overwrite a pre-existing custom JWT_SECRET or DEBUG=false
+    custom_env = env_text1.replace(
+        f"JWT_SECRET={env_map1['JWT_SECRET']}", "JWT_SECRET=user-custom-jwt-value"
+    ).replace("DEBUG=true", "DEBUG=false")
+    (proj / ".env").write_text(custom_env, encoding="utf-8")
+    res3 = setup_local_env(project_root=proj)
+    capsys.readouterr()
+    assert res3["created_keys"] == []
+    assert (proj / ".env").read_text(encoding="utf-8") == custom_env
+
+    # Refuses to run when .env is tracked by git
+    subprocess.run(["git", "init"], cwd=str(proj), check=True, capture_output=True)
+    subprocess.run(["git", "add", "-f", ".env"], cwd=str(proj), check=True, capture_output=True)
+    with pytest.raises(RuntimeError, match="tracked by git"):
+        setup_local_env(project_root=proj)
+
+
+def test_env_and_users_json_are_git_ignored():
+    import subprocess
+
+    for path_rel in (".env", "data/users.json"):
+        res = subprocess.run(
+            ["git", "check-ignore", "-q", path_rel],
+            cwd=str(config_module.BASE_DIR),
+            check=False,
+        )
+        assert res.returncode == 0, f"{path_rel} must remain git-ignored"

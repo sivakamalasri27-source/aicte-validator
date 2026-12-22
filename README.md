@@ -208,6 +208,18 @@ Prototype-level authentication (`argon2-cffi` password hashes + short-lived `PyJ
 - **No MFA:** Password-only login without multi-factor authentication.
 - **File-based user store (`data/users.json`):** Suitable only for small prototype datasets, not concurrent multi-user management.
 
+## Local quick start
+
+Initialize local secrets and demo users once, then launch both services in one command:
+
+```powershell
+python scripts/setup_local_env.py --create-users
+powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
+```
+
+- **Secrets:** `JWT_SECRET` and all `DEMO_*_PASSWORD` values in `.env` are secrets (`.env` and `data/users.json` are git-ignored — never commit them).
+- **Deployment reminder:** `setup_local_env.py` sets `DEBUG=true` only for local convenience (so `/docs` is available locally). Always set `DEBUG=false` in any deployed environment or Hugging Face Space.
+
 ## Task 10: Containerisation & Deployment (Docker)
 
 Run the single-container setup (internal FastAPI on `127.0.0.1:8000` + Streamlit on port `7860`) locally or deploy to Hugging Face Spaces (Docker SDK):

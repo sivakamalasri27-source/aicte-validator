@@ -2,6 +2,7 @@ from collections import Counter
 from pathlib import Path
 import sys
 
+from dotenv import load_dotenv
 import pandas as pd
 import streamlit as st
 
@@ -9,6 +10,9 @@ import streamlit as st
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
+
+# Load .env with override=False so real environment variables always win
+load_dotenv(_REPO_ROOT / ".env", override=False)
 
 from frontend import api_client  # noqa: E402
 
@@ -687,7 +691,7 @@ def main() -> None:
         st.header("Controls")
         health, health_err = api_client.get_health()
         if health_err or not health or health.get("status") != "ok":
-            st.error(f"🔴 API Offline ({health_err or 'unreachable'})")
+            st.error("API is offline. Start the backend (see README: Local quick start)")
         else:
             st.success("🟢 API Online")
 

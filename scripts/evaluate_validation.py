@@ -9,7 +9,10 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from backend.app.config import DATASET_DIRS  # noqa: E402
+from backend.app.config import DATASET_DIRS, load_project_env  # noqa: E402
+
+load_project_env()
+
 from backend.app.validation.engine import validate_application  # noqa: E402
 
 EVAL_REFERENCE_DATE = date(2026, 12, 10)

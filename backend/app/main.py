@@ -12,6 +12,9 @@ from fastapi.responses import JSONResponse
 import pymupdf
 
 from backend.app import config
+
+# Ensure project .env is loaded (with override=False) before any settings/lifespan checks
+config.load_project_env()
 from backend.app.alerts.alerts import (
     generate_alerts_from_validation,
     generate_alerts_from_verification,
@@ -79,7 +82,8 @@ _DOCS_PATHS = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
 
 @asynccontextmanager
 async def _lifespan(app_instance: FastAPI):
-    # Refuse startup if JWT_SECRET is missing/default outside DEBUG mode
+    # Re-ensure .env is loaded cleanly (override=False) and enforce JWT_SECRET outside DEBUG
+    config.load_project_env()
     get_jwt_secret()
     yield
 

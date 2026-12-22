@@ -233,3 +233,13 @@ def test_streamlit_roles_and_expired_token(monkeypatch):
     assert not at_exp.exception
     assert any(sub.value == "Sign In" for sub in at_exp.subheader)
     assert any("expired" in w.value.lower() for w in at_exp.warning)
+
+    # Friendly API offline message shown when backend health check fails
+    monkeypatch.setattr(api_client, "get_health", lambda: (None, "Could not reach API"))
+    at_off = AppTest.from_file(APP_PATH, default_timeout=10)
+    at_off.run()
+    assert not at_off.exception
+    assert any(
+        "API is offline. Start the backend (see README: Local quick start)" in err.value
+        for err in at_off.sidebar.error
+    )

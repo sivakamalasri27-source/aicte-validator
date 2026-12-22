@@ -6,7 +6,17 @@ from dotenv import load_dotenv
 
 # Base project directory (aicte-validator/)
 BASE_DIR = Path(__file__).resolve().parents[2]
-load_dotenv(BASE_DIR / ".env")
+
+
+def load_project_env(env_path: Path | None = None) -> bool:
+    """Load environment variables from .env without overriding real environment variables."""
+    target = Path(env_path) if env_path is not None else (BASE_DIR / ".env")
+    if target.is_file():
+        return bool(load_dotenv(target, override=False))
+    return False
+
+
+load_project_env()
 
 # Configurable root data directory so Docker volumes can persist runtime state
 DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR / "data")).resolve()

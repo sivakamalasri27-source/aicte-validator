@@ -58,7 +58,8 @@ def get_jwt_secret() -> str:
         return _DEV_EPHEMERAL_SECRET
 
     raise RuntimeError(
-        "JWT_SECRET environment variable must be set to a non-default secret unless DEBUG=true."
+        "JWT_SECRET is not set. For local use run: python scripts/setup_local_env.py   "
+        "For deployment set JWT_SECRET as a secret."
     )
 
 

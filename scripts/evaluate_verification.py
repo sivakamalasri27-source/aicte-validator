@@ -9,7 +9,10 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from backend.app.config import DATASET_DIRS, MOCK_AUTHORITY_TRUTH_PATH  # noqa: E402
+from backend.app.config import DATASET_DIRS, MOCK_AUTHORITY_TRUTH_PATH, load_project_env  # noqa: E402
+
+load_project_env()
+
 from backend.app.verification.mock_authority import MockAuthorityService  # noqa: E402
 from backend.app.verification.service import verify_application  # noqa: E402
 

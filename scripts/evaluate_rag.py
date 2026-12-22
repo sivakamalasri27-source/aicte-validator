@@ -7,6 +7,10 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from backend.app.config import load_project_env  # noqa: E402
+
+load_project_env()
+
 from backend.app.rag.explain import NOT_FOUND_MESSAGE, explain  # noqa: E402
 from backend.app.rag.retriever import HandbookRetriever  # noqa: E402
 
