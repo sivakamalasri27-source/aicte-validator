@@ -369,10 +369,12 @@ def test_load_project_env_respects_override_false(tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
+    # Point AICTE_ENV_FILE to the temporary .env inside tmp_path
+    monkeypatch.setenv("AICTE_ENV_FILE", str(env_file))
     # Loaded when not already set in process environment
     monkeypatch.delenv("JWT_SECRET", raising=False)
     monkeypatch.setenv("CORS_ORIGINS", "http://real-env:9999")
-    assert config_module.load_project_env(env_file) is True
+    assert config_module.load_project_env() is True
     assert os.environ["JWT_SECRET"] == "from-dotenv-file"
     # Real environment variable wins over .env
     assert os.environ["CORS_ORIGINS"] == "http://real-env:9999"

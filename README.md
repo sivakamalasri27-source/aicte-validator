@@ -1,232 +1,224 @@
 # AICTE Application Validator
 
-An AI-powered decision-support tool built for AICTE officers to streamline institutional application validation.
-It assists with document authentication, regulatory compliance verification against AICTE guidelines, and anomaly detection.
-Designed as a modular FastAPI backend and Streamlit frontend for Smart India Hackathon.
+An AI-assisted decision-support system for regulatory document extraction, deterministic compliance checking, mock authority cross-verification, and officer review.
 
-## Run Command
+**SIH 2026 Problem Statement:** *AICTE — AI-Powered Application Validation, Document Authentication and Regulatory Compliance Verification*.
 
-```bash
-uvicorn backend.app.main:app --reload
+> **Important Notice:** All application datasets (`SYN-0001` to `SYN-0020`) are **synthetic**, the issuing-authority registry is a **MOCK service (`MOCK AUTHORITY (simulated)`)**, and the Streamlit dashboard provides **advisory decision support only** — final approval decisions always rest with authorized AICTE officials.
+
+---
+
+## Screenshot Gallery
+
+No screenshot files currently exist under `docs/screenshots/` (checked directory: no `.png` images found yet). Planned captures listed for documentation are `overview.png`, `application_detail.png`, `alerts.png`, and `rag.png`.
+
+---
+
+## What It Does
+
+- **PDF Ingestion & Scanned OCR:** Extracts digital PDF text with PyMuPDF and falls back on scanned pages (`< 20` characters) to OpenCV preprocessing and Tesseract OCR (`--psm 6` / `--psm 4`), caching results in memory and under `data/cache/ocr/`.
+- **Field Extraction:** Parses structured fields (`institution_name`, `institution_id`, `document_date`, `land_area_acres`, `valid_until`, `reference_number`) via configurable label variants without guessing missing or ambiguous values.
+- **Deterministic Checklist Validation:** Evaluates missing documents, expired/expiring NOCs, land minimums, land mismatches, name/ID inconsistencies, low OCR confidence, and suspicious OCR digit outliers against `data/checklists/eoa_checklist.json`.
+- **Mock Authority Cross-Check & Alerts:** Verifies extracted reference numbers against a simulated issuing-authority registry with retry handling, generating per-dataset deduplicated alerts tagged by `dataset` and `reference_date`.
+- **Cited Handbook Q&A (RAG):** Uses hybrid BM25 + ChromaDB ONNX retrieval over the AICTE Approval Process Handbook to attach advisory page citations and refuse out-of-scope queries.
+- **Role-Based Dashboard & Audit Trail:** Exposes a hardened FastAPI backend (Argon2 hashes + short-lived PyJWT tokens) and Streamlit officer/institution/admin dashboard writing every action to `data/audit/audit_log.jsonl`.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    UI["Streamlit Dashboard (Port 7860)"] -->|Bearer JWT / HTTPS or HTTP| API["FastAPI Backend (Port 8000, RBAC + Rate Limit)"]
+    API --> OCR["PyMuPDF + OpenCV + Tesseract OCR (Cached)"]
+    OCR --> EXT["Regex & Label-Variant Field Extractor"]
+    EXT --> VAL["Deterministic Checklist Engine (EoA Rules)"]
+    EXT --> VER["Mock Authority Service (Simulated Registry)"]
+    VAL --> ALERTS["Per-Dataset Alerts (alerts.jsonl)"]
+    VER --> ALERTS
+    VAL --> RAG["Hybrid RAG Explainer (BM25 + ChromaDB ONNX)"]
+    API --> REV["Officer Reviews (reviews.jsonl)"]
+    API --> AUD["Security & Action Audit Log (audit_log.jsonl)"]
+    DOCK["Docker Container (python:3.14-slim, Non-Root)"] -. packages .-> API
+    DOCK -. packages .-> UI
 ```
 
-## Task 2: PDF Text Extraction & OCR
+Compliance statuses (`clear`, `flagged`, `manual_review_required`) are computed strictly by deterministic checklist rules and field comparisons rather than an LLM, ensuring repeatable, inspectable decisions. The RAG pipeline is isolated to explaining findings and suggesting handbook page citations, and never determines compliance outcomes. Whenever a checklist finding or handbook match lacks confidence or relevance support, the system abstains or escalates to human review instead of guessing.
 
-### Installing Tesseract OCR (Windows)
-1. Download the Windows installer from the official UB-Mannheim Tesseract releases page and install it to the default path: `C:\Program Files\Tesseract-OCR\tesseract.exe`.
-2. If installed in a different location, set the `TESSERACT_CMD` environment variable before starting the server:
-   ```powershell
-   $env:TESSERACT_CMD = "D:\Tools\Tesseract-OCR\tesseract.exe"
-   ```
+---
 
-### Calling `POST /extract`
-Upload a PDF to extract page-by-page text (automatically falling back to OCR for scanned pages):
-```powershell
-curl.exe -X POST "http://127.0.0.1:8000/extract" -F "file=@sample.pdf"
-```
-You can also test it interactively via Swagger UI at `http://127.0.0.1:8000/docs`.
+## Results
 
-## Task 3: Synthetic Data, Checklist & Mock AICTE Records
+All metrics below are copied verbatim from the latest evaluation files in `docs/`. Extraction reports **Digital PDFs** and **Scanned PDFs** separately, alongside overall totals.
 
-Generate 20 synthetic institution applications (with seeded clean, flagged, and scanned cases) and the ground-truth `answers.csv`:
+### 1. Extraction Baseline vs. Tuned (`clean` and `noisy`)
 
-```powershell
-python scripts/generate_synthetic_data.py
-```
+Source: `docs/extraction_results_clean.md`, `docs/extraction_results_noisy_baseline.md` and `docs/extraction_results_noisy.md`.  
+*(Note: `docs/extraction_improvement.md` is a historical record of Task 4c and may differ from the latest results.)*
 
-This reads `data/mock_aicte_records.json` and creates:
-- `data/synthetic_apps/SYN-0001/` through `SYN-0020/` containing up to 4 PDFs per institution (`affidavit.pdf`, `land_document.pdf`, `building_cert.pdf`, `fire_noc.pdf`)
-- `data/synthetic_apps/answers.csv` with ground-truth flags (`has_expired_doc`, `missing_doc_id`, `land_mismatch`, `name_mismatch`, `expected_status`, `scanned`)
+| Metric | Clean | Noisy baseline | Noisy tuned |
+| --- | --- | --- | --- |
+| **Overall** | 100.00% (192/192) | 52.08% (100/192) | 91.67% (176/192) |
+| `institution_name` | 100.00% (77/77) | 51.95% (40/77) | 93.51% (72/77) |
+| `document_date` | 100.00% (77/77) | 51.95% (40/77) | 90.91% (70/77) |
+| `land_area_acres` | 100.00% (18/18) | 61.11% (11/18) | 88.89% (16/18) |
+| `valid_until` | 100.00% (20/20) | 45.00% (9/20) | 90.00% (18/20) |
+| **Digital PDFs** | 100.00% (172/172) | 58.14% (100/172) | 100.00% (172/172) |
+| **Scanned PDFs** | 100.00% (20/20) | 0.00% (0/20) | 20.00% (4/20) |
 
-Regulatory placeholders for EoA validation are stored in `data/checklists/eoa_checklist.json`.
+### 2. Latest Field Extraction Results Per Dataset
 
-## Task 4: Field Extraction & Accuracy Evaluation
+Source files: `docs/extraction_results_clean.md`, `docs/extraction_results_noisy.md`, `docs/extraction_results_holdout.md`.
 
-1. Regenerate the synthetic dataset (including `data/synthetic_apps/extraction_truth.csv`):
-   ```powershell
-   python scripts/generate_synthetic_data.py
-   ```
+| Metric | Clean (`docs/extraction_results_clean.md`) | Noisy (`docs/extraction_results_noisy.md`) | Holdout (`docs/extraction_results_holdout.md`) |
+| --- | --- | --- | --- |
+| **Overall field accuracy** | 100.00% (192/192) | 91.67% (176/192) | 93.23% (179/192) |
+| `institution_name` | 100.00% (77/77) | 93.51% (72/77) | 92.21% (71/77) |
+| `document_date` | 100.00% (77/77) | 90.91% (70/77) | 92.21% (71/77) |
+| `land_area_acres` | 100.00% (18/18) | 88.89% (16/18) | 94.74% (18/19) |
+| `valid_until` | 100.00% (20/20) | 90.00% (18/20) | 100.00% (19/19) |
+| **Digital PDFs (core fields)** | 100.00% (172/172) | 100.00% (172/172) | 100.00% (172/172) |
+| **Scanned PDFs (core fields)** | 100.00% (20/20) | 20.00% (4/20) | 35.00% (7/20) |
+| `reference_number` overall | 100.00% (77/77) | 96.10% (74/77) | 96.10% (74/77) |
+| `reference_number` (Digital PDFs) | 100.00% (69/69) | 100.00% (69/69) | 100.00% (69/69) |
+| `reference_number` (Scanned PDFs) | 100.00% (8/8) | 62.50% (5/8) | 62.50% (5/8) |
 
-2. Run the field extraction evaluation across all 20 synthetic applications and save the report to `docs/extraction_results.md`:
-   ```powershell
-   python scripts/evaluate_extraction.py
-   ```
+The scanned figures come from only 2 applications (8 documents, 20 core fields), so a difference such as 20% versus 35% equals 3 fields and should not be read as a trend.
 
-3. Extract fields for a single institution via the API:
-   ```powershell
-   curl.exe "http://127.0.0.1:8000/applications/SYN-0001/extract"
-   ```
+### 3. Checklist Validation Results Per Dataset (Reference Date `2026-12-10`)
 
-## Task 4b: Noisy Dataset & Realistic Extraction Evaluation
+Source files: `docs/validation_results_clean.md`, `docs/validation_results_noisy.md`, `docs/validation_results_holdout.md`.
 
-`scripts/generate_synthetic_data.py` also generates a separate noisy dataset in `data/synthetic_apps_noisy/` (with layout/label wording variations, headers/footers/stamps, and scan degradation) without altering the clean dataset.
+| Metric | Clean (`docs/validation_results_clean.md`) | Noisy (`docs/validation_results_noisy.md`) | Holdout (`docs/validation_results_holdout.md`) |
+| --- | --- | --- | --- |
+| **Applications evaluated** | 20 | 20 | 20 |
+| **Ended in `manual_review_required`** | 0 | 2 | 2 |
+| **Confusion Matrix (`TP` / `FP` / `TN` / `FN`)** | 10 / 0 / 10 / 0 | 10 / 2 / 8 / 0 | 10 / 2 / 8 / 0 |
+| **Precision** | 1.0000 (100.00%) | 0.8333 (83.33%) | 0.8333 (83.33%) |
+| **Recall** | 1.0000 (100.00%) | 1.0000 (100.00%) | 1.0000 (100.00%) |
+| **F1 Score** | 1.0000 (100.00%) | 0.9091 (90.91%) | 0.9091 (90.91%) |
+| `EXPIRED_DOCUMENT` detected | 3/3 | 3/3 | 3/3 |
+| `MISSING_DOCUMENT` detected | 3/3 | 3/3 | 3/3 |
+| `LAND_AREA_MISMATCH` detected | 2/2 | 2/2 | 2/2 |
+| `NAME_INCONSISTENT` detected | 2/2 | 2/2 | 2/2 |
 
-Evaluate either dataset:
-```powershell
-python scripts/evaluate_extraction.py --dataset clean
-python scripts/evaluate_extraction.py --dataset noisy
-```
-Results are saved to `docs/extraction_results_clean.md` and `docs/extraction_results_noisy.md`.
+### 4. Mock Authority Verification Results Per Dataset (Outage Rate `0.0`)
 
-## Task 4c: Improved Extractor, OCR Preprocessing & Holdout Evaluation
+Source files: `docs/verification_results_clean.md`, `docs/verification_results_noisy.md`, `docs/verification_results_holdout.md`.
 
-1. Generate the held-out noisy dataset with a different seed (`--seed 7`) in `data/synthetic_apps_noisy_holdout/`:
-   ```powershell
-   python scripts/generate_synthetic_data.py --seed 7
-   ```
+| Metric | Clean (`docs/verification_results_clean.md`) | Noisy (`docs/verification_results_noisy.md`) | Holdout (`docs/verification_results_holdout.md`) |
+| --- | --- | --- | --- |
+| **Documents evaluated** | 77 | 77 | 77 |
+| **Overall status accuracy** | 100.00% (77/77) | 92.21% (71/77) | 68.83% (53/77) |
+| **Ended in `manual_review_required`** | 2 | 7 | 9 |
+| **Ended in `source_unavailable`** | 0 | 0 | 0 |
+| `verified` accuracy | 100.00% (65/65) | 90.77% (59/65) | 69.23% (45/65) |
+| `mismatch_detected` accuracy | 100.00% (7/7) | 100.00% (7/7) | 85.71% (6/7) |
+| `expired` accuracy | 100.00% (3/3) | 100.00% (3/3) | 0.00% (0/3) |
+| `manual_review_required` accuracy | 100.00% (2/2) | 100.00% (2/2) | 100.00% (2/2) |
+| **Silent pass count** (`expected != verified`, predicted `verified`) | 0 / 12 | 0 / 12 | 0 / 12 |
+| **False alarm count** (`expected == verified`, predicted `!= verified`) | 0 / 65 (0.00%) | 6 / 65 (9.23%) | 20 / 65 (30.77%) |
 
-2. Run evaluations on clean, noisy (tuned), and holdout sets:
-   ```powershell
-   python scripts/evaluate_extraction.py --dataset clean
-   python scripts/evaluate_extraction.py --dataset noisy --output docs/extraction_results_noisy_after.md
-   python scripts/evaluate_extraction.py --dataset holdout
-   ```
+### 5. RAG Retrieval & Abstention Results (`docs/rag_results.md`)
 
-Diagnosis and before/after comparisons are recorded in `docs/extraction_diagnosis.md` and `docs/extraction_improvement.md`.
+Evaluated against `data/rag/eval_questions.csv` (`35` total rows, `1035` indexed chunks, `30` rows skipped because `expected_page` is empty):
 
-## Task 5: Validation Engine & Audit Trail
+| Retriever | Hit@1 | Hit@3 | Hit@5 | Out-of-Scope `NONE` Accuracy (`"Not found"`) |
+| --- | --- | --- | --- | --- |
+| `bm25` | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | 100.00% (5/5) |
+| `vector` | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | 100.00% (5/5) |
+| `hybrid` | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | 100.00% (5/5) |
 
-1. Validate an application via the API (appends an audit entry to `data/audit/audit_log.jsonl`):
-   ```powershell
-   curl.exe "http://127.0.0.1:8000/applications/SYN-0001/validate?dataset=clean&reference_date=2026-12-10"
-   ```
+### How to Read These Numbers
 
-2. Run validation evaluation across all 20 applications on each dataset:
-   ```powershell
-   python scripts/evaluate_validation.py --dataset clean
-   python scripts/evaluate_validation.py --dataset noisy
-   python scripts/evaluate_validation.py --dataset holdout
-   ```
-   Reports are saved to `docs/validation_results_clean.md`, `docs/validation_results_noisy.md`, and `docs/validation_results_holdout.md`.
+These results are measured on **20 synthetic institutions (`77` templated PDFs per dataset)** created by `scripts/generate_synthetic_data.py` and verified against a **mock issuing-authority registry (`data/mock_authority_registry.json`)**, not real AICTE filings. Clean accuracy is `100.00%` because templates use fixed lines, whereas degraded scanned PDFs (`100–150` DPI, blur, rotation, speckle) cause OCR character errors (`20.00%` to `35.00%` scanned field accuracy) that intentionally escalate clean scanned applications into `manual_review_required` (`2` false positives on noisy and holdout validation). RAG `Hit@k` benchmark numbers are not yet measured because `30` ground-truth page rows in `data/rag/eval_questions.csv` remain to be annotated manually.
 
-## Task 6: Handbook RAG (Citations & Rule Explanations)
+---
 
-1. Place the AICTE Approval Process Handbook PDF inside `data/handbook/`.
-2. Copy `.env.example` to `.env` if you want optional `"llm"` answering mode (set `GEMINI_API_KEY` or `GROQ_API_KEY`; default `"extractive"` mode needs no API key).
-3. Index the handbook (either via API or Python):
-   ```powershell
-   curl.exe -X POST "http://127.0.0.1:8000/rag/reindex"
-   ```
-   Or directly via Python:
-   ```powershell
-   python -c "from backend.app.rag.ingest import ingest_handbook; print(ingest_handbook())"
-   ```
-4. Query the handbook via `POST /rag/ask`:
-   ```powershell
-   curl.exe -X POST "http://127.0.0.1:8000/rag/ask" -H "Content-Type: application/json" -d "{\"question\":\"What is the minimum land requirement?\",\"mode\":\"extractive\",\"retriever\":\"hybrid\"}"
-   ```
-5. Fill in `expected_page` values in `data/rag/eval_questions.csv` and run retrieval evaluation:
-   ```powershell
-   python scripts/evaluate_rag.py
-   ```
-   Results are saved to `docs/rag_results.md`.
+## Safety Design
 
-## Task 7: Mock Issuing-Authority Verification & Alerts
+- **Advisory wording only:** Findings and mock verification messages state `"potential anomaly"` or `"potential mismatch, needs human verification"`, never claiming a document is fake or fraudulent.
+- **Manual-review fallback:** Scanned pages with OCR word confidence `< 70.0%`, unreadable required fields (`None`), >`3x` / <`1/3` outlier land values (`SUSPICIOUS_VALUE`), missing reference numbers, or registry misses route to `manual_review_required`.
+- **Out-of-scope `"Not found"` guard:** `backend/app/rag/explain.py` refuses to answer unless both vector similarity (`>= 0.42`) and non-generic keyword overlap (`>= 0.25`) pass, returning `"Not found in the handbook."` with empty citations (`docs/rag_threshold_notes.md`).
+- **Human-in-the-loop reviews:** Officers must inspect evidence and submit decisions (`confirmed_issue`, `dismissed`, `needs_inspection`, `needs_more_evidence`) via `POST /reviews`; reviewer identity always comes from the authenticated user token.
+- **Audit trail:** Validation runs, mock verifications, officer reviews, login successes/failures, lockouts, `401`/`403` events, uploads (`size` + `sha256` only), and upload purges are appended with timestamp, username, role, and IP to `data/audit/audit_log.jsonl`.
 
-> **Disclaimer:** The issuing-authority registry and verification service in this project are a **MOCK (`MOCK AUTHORITY (simulated)`)** built for demonstration and evaluation only. Real deployment would require authorised API integration with official issuing authorities.
+---
 
-1. Regenerate synthetic applications (with `Reference No`) and build the mock authority registry:
-   ```powershell
-   python scripts/generate_synthetic_data.py
-   python scripts/generate_synthetic_data.py --seed 7
-   python scripts/generate_authority_registry.py
-   ```
+## Security (Prototype-Level)
 
-2. Verify an application or run integrated validation + alerts:
-   ```powershell
-   curl.exe "http://127.0.0.1:8000/applications/SYN-0001/verify?dataset=clean&reference_date=2026-12-10"
-   curl.exe "http://127.0.0.1:8000/applications/SYN-0001/validate?dataset=clean&verify=true&reference_date=2026-12-10"
-   curl.exe "http://127.0.0.1:8000/alerts"
-   ```
+All authentication and API protections are **prototype-level controls** (`argon2-cffi` password hashing + `PyJWT` HS256 short-lived tokens, default `60` minutes; no `passlib`), refused at startup if `JWT_SECRET` is unset outside `DEBUG=true`.
 
-3. Run verification evaluation across datasets:
-   ```powershell
-   python scripts/evaluate_verification.py --dataset clean
-   python scripts/evaluate_verification.py --dataset noisy
-   python scripts/evaluate_verification.py --dataset holdout
-   ```
-   Reports are saved to `docs/verification_results_clean.md`, `docs/verification_results_noisy.md`, and `docs/verification_results_holdout.md`.
+| Role | Access Scope | Cross-Tenant / Admin Behavior |
+| --- | --- | --- |
+| `admin` | All API endpoints including `GET /admin/users` and `POST /rag/reindex`; all dashboard pages including `Users` | Full read/review access across datasets |
+| `officer` | All applications, validation, verification, alerts (including generate/resolve), reviews (read/write), audit log, uploads, `POST /rag/ask` | `403 Forbidden` on `GET /admin/users` and `POST /rag/reindex` |
+| `institution` | Own `institution_id` extract, validate, verify, alerts (read), reviews (read), document upload check, `POST /rag/ask` | `404 Not Found` (not `403`) on other `institution_id` queries to avoid leaking existence; `403` on officer/admin routes |
 
-## Task 8: Officer Dashboard (Streamlit) & Human Review Actions
+- **Brute-force lockout & rate limiting:** Accounts lock for `10` minutes after `5` failed logins in `10` minutes using the uniform error `"Invalid username or password"`, paired with in-memory per-IP rate limits on `/auth/login`, `/upload`, `/extract`, and `/rag/ask`.
+- **Upload & header hardening:** Uploads verify `%PDF-` magic bytes, `.pdf` extension, MIME type, `10 MB` size, `40` pages max, reject encrypted PDFs, store files under UUID filenames (never exposing server paths), and set `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Cache-Control: no-store` on authenticated responses.
 
-Run the backend API and the Streamlit officer dashboard in two separate terminals:
+---
 
-1. **Start the FastAPI backend:**
-   ```powershell
-   uvicorn backend.app.main:app --reload
-   ```
+## Run Locally & Docker
 
-2. **Start the Streamlit dashboard:**
-   ```powershell
-   streamlit run frontend/streamlit_app.py
-   ```
-   *(Optionally set `$env:API_BASE_URL = "http://127.0.0.1:8000"` if running the backend on a different host/port.)*
-
-### Dashboard Screenshots Checklist (Placeholders)
-Save screenshots of the running dashboard in `docs/screenshots/`:
-- `docs/screenshots/overview.png`
-- `docs/screenshots/application_detail.png`
-- `docs/screenshots/alerts.png`
-- `docs/screenshots/rag.png`
-
-## Task 9: Authentication, Role-Based Access & Secure File Handling (Prototype-Level Controls)
-
-Prototype-level authentication (`argon2-cffi` password hashes + short-lived `PyJWT` HS256 Bearer tokens) and API/upload hardening protect all API and Streamlit dashboard routes. These are **prototype-level controls for demonstration** and are not intended as production-grade security.
-
-### Roles Summary
-
-| Role | Access Scope |
-| --- | --- |
-| `admin` | All endpoints including `GET /admin/users` (read-only) and `POST /rag/reindex`; all dashboard pages including Users |
-| `officer` | All applications, validation, verification, alerts (including generate/resolve), reviews (GET/POST), audit trail, uploads, `/rag/ask` (no `/admin/*` or `/rag/reindex`) |
-| `institution` | Only its linked `institution_id` for extract, validate, verify, alerts (read), and reviews (read), plus uploads/extract check and `/rag/ask` (404 on other institutions; 403 on officer/admin routes) |
-
-### Creating Demo Users & Purging Old Uploads
-
-1. Copy `.env.example` to `.env` and set a strong `JWT_SECRET` (or `DEBUG=true` for local development only).
-2. Create the synthetic demo accounts (`admin1`, `officer1`, `officer2`, and institution users for `SYN-0001`, `SYN-0006`, `SYN-0016`) in `data/users.json`:
-   ```powershell
-   python scripts/create_demo_users.py
-   ```
-   Passwords are read from `DEMO_*_PASSWORD` environment variables if set, or generated randomly and printed once.
-3. Purge uploads older than retention (`UPLOAD_RETENTION_DAYS`, default `30`):
-   ```powershell
-   python scripts/purge_uploads.py --days 30
-   ```
-
-### Environment Variables (See `.env.example`)
-- `JWT_SECRET`: Required non-default signing key unless `DEBUG=true`
-- `JWT_EXPIRE_MINUTES`: Token lifetime in minutes (default `60`)
-- `DEBUG`: `true` / `false` (enables `/docs`, `/openapi.json`, stack traces, and ephemeral dev key)
-- `CORS_ORIGINS`: Comma-separated allowed origins (default `http://localhost:8501,http://127.0.0.1:8501`)
-- `UPLOAD_RETENTION_DAYS`: Days to keep uploaded PDFs before purge (default `30`)
-
-### Known Limitations
-- **In-memory rate limiting & lockout:** Counters reset on process restart and do not share state across multiple workers.
-- **JWT without refresh or revocation:** Tokens stay valid until `exp` without a server-side deny-list or refresh token flow.
-- **No HTTPS in local mode:** Local uvicorn/Streamlit development runs over plain HTTP; TLS termination via a reverse proxy is required before real deployment.
-- **No MFA:** Password-only login without multi-factor authentication.
-- **File-based user store (`data/users.json`):** Suitable only for small prototype datasets, not concurrent multi-user management.
-
-## Local quick start
-
-Initialize local secrets and demo users once, then launch both services in one command:
+### Local Quick Start (Windows / PowerShell)
 
 ```powershell
 python scripts/setup_local_env.py --create-users
 powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
 ```
 
-- **Secrets:** `JWT_SECRET` and all `DEMO_*_PASSWORD` values in `.env` are secrets (`.env` and `data/users.json` are git-ignored — never commit them).
-- **Deployment reminder:** `setup_local_env.py` sets `DEBUG=true` only for local convenience (so `/docs` is available locally). Always set `DEBUG=false` in any deployed environment or Hugging Face Space.
+`scripts/setup_local_env.py` creates a git-ignored `.env` with random `JWT_SECRET` and `DEMO_*_PASSWORD` values (and populates `data/users.json` when `--create-users` is passed). **Secrets:** `JWT_SECRET`, `DEMO_*_PASSWORD`, and optional `GEMINI_API_KEY` / `GROQ_API_KEY` must never be committed. `setup_local_env.py` sets `DEBUG=true` only for local convenience; always set `DEBUG=false` in any deployed environment.
 
-## Task 10: Containerisation & Deployment (Docker)
-
-Run the single-container setup (internal FastAPI on `127.0.0.1:8000` + Streamlit on port `7860`) locally or deploy to Hugging Face Spaces (Docker SDK):
+### Run with Docker
 
 ```powershell
-# Local run with Docker Compose (requires .env with JWT_SECRET set)
+# Copy .env.example to .env and set JWT_SECRET + DEMO_*_PASSWORD + DEBUG=false first
 docker compose up --build
 ```
 
-See [docs/DEPLOY.md](docs/DEPLOY.md) for Hugging Face Space YAML front matter (`sdk: docker`, `app_port: 7860`), Space Secrets, optional handbook PDF setup, and public demo safety notes. Note that this demo uses synthetic data and a mock issuing-authority registry only.
+FastAPI binds internally on `127.0.0.1:8000` and Streamlit serves on port `7860` (`http://localhost:7860`). See `docs/DEPLOY.md` for Hugging Face Space Docker SDK setup (`sdk: docker`, `app_port: 7860`).
+
+---
+
+## Known Limitations
+
+- **Synthetic data only:** All 20 institutions (`77` PDFs per dataset) are templated synthetic applications rather than real AICTE submissions.
+- **Mock issuing authority:** `backend/app/verification/mock_authority.py` reads `data/mock_authority_registry.json` (`MOCK AUTHORITY (simulated)`); real portal integration requires authorized API access.
+- **Degraded scans:** Heavily blurred, rotated, and speckled low-DPI scans (`100–150` DPI) score `20.00%` (noisy) to `35.00%` (holdout) on core fields, relying on `manual_review_required` escalation rather than guessing values.
+- **In-memory rate limiting & lockout:** Counters live in process memory, reset on restart, and are not shared across multiple workers (`data/users.json` is file-backed; JWT has no refresh/revocation or MFA).
+- **Large container image:** Single-container `python:3.14-slim` image size is `2.32 GB` (`2,315,629,642` bytes) due to `onnxruntime`, `opencv-python-headless`, `pymupdf`, `tesseract-ocr`, and Chroma ONNX weights.
+- **Handbook PDF not bundled:** The AICTE Approval Process Handbook PDF is excluded from Git and the Docker image; without supplying it in `data/handbook/` and indexing, RAG shows `"Handbook not loaded"`.
+
+---
+
+## Project Structure
+
+```text
+aicte-validator/
+├── backend/app/
+│   ├── alerts/          # Per-dataset alert generation & summary
+│   ├── audit/           # JSONL security/action audit log & officer reviews
+│   ├── auth/            # Argon2 users store, JWT & RBAC dependencies
+│   ├── core/            # PyMuPDF + OpenCV/Tesseract OCR cache & field extractor
+│   ├── rag/             # Chunk ingestion, BM25 + ChromaDB ONNX hybrid retriever
+│   ├── validation/      # Checklist-driven validation rules & engine
+│   ├── verification/    # Mock issuing-authority service & verification status
+│   ├── config.py        # Portable paths, limits, thresholds & env loading
+│   └── main.py          # Hardened FastAPI app & RBAC endpoints
+├── frontend/            # Pure-HTTP Streamlit dashboard & API client
+├── scripts/             # Dataset/registry generators, env/user setup, evaluations, dev.ps1
+├── data/                # Checklists, mock records, synthetic datasets & runtime JSONL (git-ignored)
+├── docs/                # Evaluation reports, threshold notes & deployment guide
+├── docker/              # Container startup entrypoint (start.sh)
+├── tests/               # Pytest unit, security, RAG & Streamlit AppTest suites
+├── Dockerfile           # python:3.14-slim container (Tesseract + ONNX pre-cached)
+├── docker-compose.yml   # Local port 7860 compose service with named volume
+├── pytest.ini           # Default timeout=60 and -m "not slow"
+└── requirements.txt     # Python dependencies
+```
+
+## License
+
+Prototype academic / Smart India Hackathon project — license TBD (add an open-source or institutional license before public redistribution).

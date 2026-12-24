@@ -183,3 +183,87 @@ def test_verify_endpoint_rejects_path_traversal_and_invalid_dataset():
     assert client.get("/applications/..%2Fetc/verify", headers=headers).status_code in (400, 404)
     assert client.get("/applications/SYN-0001/verify?dataset=evil", headers=headers).status_code == 400
     assert client.get("/applications/SYN-0001/validate?dataset=evil", headers=headers).status_code == 400
+
+
+def test_verification_safety_metrics_handmade():
+    from scripts.evaluate_verification import compute_safety_metrics, format_safety_view_lines
+
+    truth_rows = [
+        {"institution_id": "SYN-0001", "document_id": "fire_noc", "expected_status": "expired"},
+        {"institution_id": "SYN-0001", "document_id": "affidavit", "expected_status": "mismatch_detected"},
+        {"institution_id": "SYN-0002", "document_id": "affidavit", "expected_status": "verified"},
+        {"institution_id": "SYN-0002", "document_id": "land_document", "expected_status": "verified"},
+        {"institution_id": "SYN-0002", "document_id": "building_cert", "expected_status": "verified"},
+    ]
+    verified_by_inst = {
+        "SYN-0001": {
+            "documents": {
+                "fire_noc": {
+                    "status": "verified",
+                    "compared_fields": {
+                        "valid_until": {"extracted": "2027-01-01", "authority": "2027-01-01", "match": True}
+                    },
+                },
+                "affidavit": {"status": "mismatch_detected", "compared_fields": {}},
+            }
+        },
+        "SYN-0002": {
+            "documents": {
+                "affidavit": {"status": "manual_review_required", "compared_fields": {}},
+                "land_document": {"status": "mismatch_detected", "compared_fields": {}},
+                "building_cert": {"status": "verified", "compared_fields": {}},
+            }
+        },
+    }
+    extracted_by_inst = {
+        "SYN-0001": {
+            "documents": {
+                "fire_noc": {"ocr_method": "text", "ocr_confidence": None},
+                "affidavit": {"ocr_method": "text", "ocr_confidence": None},
+            }
+        },
+        "SYN-0002": {
+            "documents": {
+                "affidavit": {"ocr_method": "ocr", "ocr_confidence": 45.0},
+                "land_document": {"ocr_method": "text", "ocr_confidence": None},
+                "building_cert": {"ocr_method": "text", "ocr_confidence": None},
+            }
+        },
+    }
+
+    safety = compute_safety_metrics(
+        truth_rows=truth_rows,
+        verified_by_inst=verified_by_inst,
+        extracted_by_inst=extracted_by_inst,
+        ocr_confidence_threshold=70.0,
+    )
+    assert safety["problem_total"] == 2
+    assert len(safety["silent_passes"]) == 1
+    assert safety["silent_passes"][0]["institution_id"] == "SYN-0001"
+    assert safety["silent_passes"][0]["document_id"] == "fire_noc"
+    assert safety["good_total"] == 3
+    assert safety["false_alarm_total"] == 2
+    assert safety["false_alarm_by_status"] == {"manual_review_required": 1, "mismatch_detected": 1}
+    assert safety["false_alarms_ocr_low_conf"] == 1
+    assert safety["false_alarms_digital"] == 1
+    assert safety["false_alarms_ocr_ok_conf"] == 0
+
+    rendered = "\n".join(format_safety_view_lines(safety))
+    assert "## Safety view" in rendered
+    assert "1 / 2 problem documents" in rendered
+    assert "`SYN-0001` / `fire_noc`" in rendered
+    assert "2027-01-01" in rendered
+    assert "2 / 3 good documents (66.67%)" in rendered
+    assert "`manual_review_required`: 1" in rendered
+    assert "`mismatch_detected`: 1" in rendered
+    assert "False alarms from OCR below threshold (< 70):** 1" in rendered
+    assert "False alarms from digital PDFs:** 1" in rendered
+
+    # Also verify zero silent passes renders cleanly as "none"
+    no_silent = compute_safety_metrics(
+        truth_rows=truth_rows[1:],
+        verified_by_inst=verified_by_inst,
+        extracted_by_inst=extracted_by_inst,
+    )
+    assert no_silent["silent_passes"] == []
+    assert "Silent passes:** none" in "\n".join(format_safety_view_lines(no_silent))

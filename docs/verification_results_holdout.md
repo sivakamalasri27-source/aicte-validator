@@ -55,3 +55,12 @@
 | SYN-0019 | land_document | `verified` | `verification_pending` | all_fields_match |
 | SYN-0019 | fire_safety_noc | `verified` | `mismatch_detected` | all_fields_match |
 | SYN-0020 | fire_safety_noc | `expired` | `mismatch_detected` | expired_valid_until |
+
+## Safety view
+
+- **Silent pass count:** 0 / 12 problem documents
+- **Silent passes:** none
+- **False alarm count:** 20 / 65 good documents (30.77%)
+- **False alarms by predicted status:** `mismatch_detected`: 12, `manual_review_required`: 6, `verification_pending`: 2
+- **False alarms from OCR below threshold (< 70):** 6
+- **False alarms from digital PDFs:** 14

@@ -8,9 +8,13 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 
-def load_project_env(env_path: Path | None = None) -> bool:
+def load_project_env(env_path: Path | str | None = None) -> bool:
     """Load environment variables from .env without overriding real environment variables."""
-    target = Path(env_path) if env_path is not None else (BASE_DIR / ".env")
+    if env_path is not None:
+        target = Path(env_path)
+    else:
+        env_override = os.environ.get("AICTE_ENV_FILE", "").strip()
+        target = Path(env_override) if env_override else (BASE_DIR / ".env")
     if target.is_file():
         return bool(load_dotenv(target, override=False))
     return False

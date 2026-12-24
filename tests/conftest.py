@@ -1,4 +1,14 @@
+import os
+from pathlib import Path
+import tempfile
+
 import pytest
+
+# Prevent pytest startup imports from reading a real developer .env file
+os.environ.setdefault(
+    "AICTE_ENV_FILE",
+    str(Path(tempfile.gettempdir()) / "aicte_validator_pytest_nonexistent.env"),
+)
 
 from backend.app import config
 from backend.app import main as main_module
@@ -66,7 +76,8 @@ def auth_headers(
 
 @pytest.fixture(autouse=True)
 def _isolate_data_paths_and_caches(tmp_path, monkeypatch):
-    """Redirect alerts, audit, reviews, users, uploads, and OCR cache paths to tmp_path."""
+    """Redirect alerts, audit, reviews, users, uploads, OCR cache, and .env paths to tmp_path."""
+    monkeypatch.setenv("AICTE_ENV_FILE", str(tmp_path / "nonexistent.env"))
     monkeypatch.setenv("JWT_SECRET", "pytest-ephemeral-signing-key-32-bytes")
     monkeypatch.setattr(config, "ALERTS_LOG_PATH", tmp_path / "alerts.jsonl")
     monkeypatch.setattr(alerts_module, "ALERTS_LOG_PATH", tmp_path / "alerts.jsonl")

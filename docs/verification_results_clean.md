@@ -29,3 +29,12 @@
 ## Mismatches
 
 No mismatches found.
+
+## Safety view
+
+- **Silent pass count:** 0 / 12 problem documents
+- **Silent passes:** none
+- **False alarm count:** 0 / 65 good documents (0.00%)
+- **False alarms by predicted status:** none
+- **False alarms from OCR below threshold (< 70):** 0
+- **False alarms from digital PDFs:** 0

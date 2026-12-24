@@ -36,3 +36,13 @@
 | SYN-0018 | land_document | `verified` | `manual_review_required` | all_fields_match |
 | SYN-0018 | building_completion_certificate | `verified` | `manual_review_required` | all_fields_match |
 | SYN-0018 | fire_safety_noc | `verified` | `manual_review_required` | all_fields_match |
+
+## Safety view
+
+- **Silent pass count:** 0 / 12 problem documents
+- **Silent passes:** none
+- **False alarm count:** 6 / 65 good documents (9.23%)
+- **False alarms by predicted status:** `mismatch_detected`: 1, `manual_review_required`: 5
+- **False alarms from OCR below threshold (< 70):** 5
+- **False alarms from digital PDFs:** 0
+- **False alarms from OCR at/above threshold (>= 70):** 1
