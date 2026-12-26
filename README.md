@@ -10,7 +10,27 @@ An AI-assisted decision-support system for regulatory document extraction, deter
 
 ## Screenshot Gallery
 
-No screenshot files currently exist under `docs/screenshots/` (checked directory: no `.png` images found yet). Planned captures listed for documentation are `overview.png`, `application_detail.png`, `alerts.png`, and `rag.png`.
+Screenshots use synthetic data and the mock authority.
+
+**Overview**
+
+![Overview dashboard](docs/screenshots/overview.png)
+
+**Applications list**
+
+![Applications list](docs/screenshots/applications.png)
+
+**Application detail and officer review**
+
+![Application detail](docs/screenshots/application_detail.png)
+
+**Alerts**
+
+![Alerts](docs/screenshots/alerts.png)
+
+**Ask the Handbook (RAG)**
+
+![Handbook Q&A with page citations](docs/screenshots/rag.png)
 
 ---
 
