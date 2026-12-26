@@ -121,17 +121,19 @@ Source files: `docs/verification_results_clean.md`, `docs/verification_results_n
 
 ### 5. RAG Retrieval & Abstention Results (`docs/rag_results.md`)
 
-Evaluated against `data/rag/eval_questions.csv` (`35` total rows, `1035` indexed chunks, `30` rows skipped because `expected_page` is empty):
+Evaluated on `data/rag/eval_questions.csv` (`35` questions: `30` handbook, `5` out-of-scope; `1035` indexed chunks):
 
-| Retriever | Hit@1 | Hit@3 | Hit@5 | Out-of-Scope `NONE` Accuracy (`"Not found"`) |
+| Retriever | Hit@1 | Hit@3 | Hit@5 | Out-of-Scope `NONE` Accuracy |
 | --- | --- | --- | --- | --- |
-| `bm25` | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | 100.00% (5/5) |
-| `vector` | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | 100.00% (5/5) |
-| `hybrid` | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | not yet measured (N/A 0/0) | 100.00% (5/5) |
+| `bm25` | 23.33% (7/30) | 53.33% (16/30) | 66.67% (20/30) | 100.00% (5/5) |
+| `vector` | 36.67% (11/30) | 56.67% (17/30) | 66.67% (20/30) | 100.00% (5/5) |
+| `hybrid` | 26.67% (8/30) | 50.00% (15/30) | 63.33% (19/30) | 100.00% (5/5) |
+
+This is a small question set. Page labels were AI-assisted (keyword search and some retrieved candidate pages), corrected after earlier runs, and not independently annotated, so treat the scores as indicative. Hybrid did not outperform the single retrievers.
 
 ### How to Read These Numbers
 
-These results are measured on **20 synthetic institutions (`77` templated PDFs per dataset)** created by `scripts/generate_synthetic_data.py` and verified against a **mock issuing-authority registry (`data/mock_authority_registry.json`)**, not real AICTE filings. Clean accuracy is `100.00%` because templates use fixed lines, whereas degraded scanned PDFs (`100–150` DPI, blur, rotation, speckle) cause OCR character errors (`20.00%` to `35.00%` scanned field accuracy) that intentionally escalate clean scanned applications into `manual_review_required` (`2` false positives on noisy and holdout validation). RAG `Hit@k` benchmark numbers are not yet measured because `30` ground-truth page rows in `data/rag/eval_questions.csv` remain to be annotated manually.
+These results are measured on **20 synthetic institutions (`77` templated PDFs per dataset)** created by `scripts/generate_synthetic_data.py` and verified against a **mock issuing-authority registry (`data/mock_authority_registry.json`)**, not real AICTE filings. Clean accuracy is `100.00%` because templates use fixed lines, whereas degraded scanned PDFs (`100–150` DPI, blur, rotation, speckle) cause OCR character errors (`20.00%` to `35.00%` scanned field accuracy) that intentionally escalate clean scanned applications into `manual_review_required` (`2` false positives on noisy and holdout validation).
 
 ---
 
