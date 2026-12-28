@@ -21,6 +21,9 @@ class AgentState(TypedDict, total=False):
 
     # Per-turn working state (reset on every turn so prior turns never leak)
     route: str
+    route_source: str
+    route_fallback_reason: str | None
+    handbook_query: str | None
     application_data: dict[str, Any] | None
     alerts: list[dict[str, Any]]
     audit_history: list[dict[str, Any]]

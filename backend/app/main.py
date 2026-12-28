@@ -1159,6 +1159,8 @@ def officer_agent_chat(
             {
                 "event": "agent_chat",
                 "route": res["route"],
+                "route_source": res.get("route_source"),
+                "route_fallback_reason": res.get("route_fallback_reason"),
                 "answer_source": res["answer_source"],
                 "llm_model": res.get("llm_model"),
                 "fallback_reason": res.get("fallback_reason"),
@@ -1178,6 +1180,8 @@ def officer_agent_chat(
         institution_id=res["institution_id"],
         thread_id=res["thread_id"],
         route=res["route"],
+        route_source=res.get("route_source", "keyword_fallback"),
+        route_fallback_reason=res.get("route_fallback_reason"),
         answer=res["final_answer"],
         needs_human_review=res["needs_human_review"],
         tools_used=res["tools_used"],

@@ -154,7 +154,8 @@ def main() -> None:
     graph = build_agent_graph()
 
     results: list[dict] = []
-    source_counts: dict[str, int] = {}
+    route_source_counts: dict[str, int] = {}
+    answer_source_counts: dict[str, int] = {}
     latencies_ms: list[float] = []
 
     route_hits = 0
@@ -188,10 +189,15 @@ def main() -> None:
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         latencies_ms.append(elapsed_ms)
 
+        r_src = res.get("route_source") or "keyword_fallback"
+        r_reason = res.get("route_fallback_reason")
+        r_key = f"{r_src} ({r_reason})" if r_reason else r_src
+        route_source_counts[r_key] = route_source_counts.get(r_key, 0) + 1
+
         src = res.get("answer_source") or "template"
         model = res.get("llm_model")
         src_key = f"{src} ({model})" if model else src
-        source_counts[src_key] = source_counts.get(src_key, 0) + 1
+        answer_source_counts[src_key] = answer_source_counts.get(src_key, 0) + 1
 
         actual_route = res.get("route", "")
         actual_tools = set(res.get("tools_used") or [])
@@ -258,7 +264,8 @@ def main() -> None:
 
     total_q = len(results)
     avg_latency_ms = (sum(latencies_ms) / len(latencies_ms)) if latencies_ms else 0.0
-    mode_summary = ", ".join(f"{k}: {v}" for k, v in sorted(source_counts.items()))
+    route_source_summary = ", ".join(f"{k}: {v}" for k, v in sorted(route_source_counts.items()))
+    answer_source_summary = ", ".join(f"{k}: {v}" for k, v in sorted(answer_source_counts.items()))
     failed_rows = [r for r in results if not r["passed"]]
 
     lines = [
@@ -266,7 +273,9 @@ def main() -> None:
         "",
         f"- **Questions file:** `{args.csv.relative_to(BASE_DIR).as_posix()}` ({total_q} questions)",
         f"- **Dataset / Reference date:** `{args.dataset}` / `{args.reference_date}`",
-        f"- **Mode used:** {mode_summary or 'none'}",
+        f"- **Route source counts (`route_source`):** {route_source_summary or 'none'}",
+        f"- **Answer source counts (`answer_source`):** {answer_source_summary or 'none'}",
+        f"- **Mode used:** {answer_source_summary or 'none'}",
         f"- **Route accuracy:** {_format_pct(route_hits, total_q)}",
         f"- **Tool accuracy:** {_format_pct(tool_hits, total_q)}",
         f"- **Answer-type accuracy:** {_format_pct(answer_type_hits, total_q)}",

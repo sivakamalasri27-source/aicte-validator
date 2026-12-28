@@ -88,6 +88,8 @@ class AgentChatResponse(BaseModel):
     institution_id: str
     thread_id: str
     route: str
+    route_source: str = "keyword_fallback"
+    route_fallback_reason: str | None = None
     answer: str
     needs_human_review: bool
     tools_used: list[str]

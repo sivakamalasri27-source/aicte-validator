@@ -388,7 +388,12 @@ def test_llm_config_model_names_and_explicit_fallback_reporting(tmp_path, monkey
 
     def _fake_post_ok(url, **kwargs):
         captured_urls.append((url, kwargs))
-        return _FakeResp({"candidates": [{"content": {"parts": [{"text": "Mocked Gemini grounded answer."}]}}]})
+        prompt_text = kwargs["json"]["contents"][0]["parts"][0]["text"]
+        if "Respond with JSON only:" in prompt_text:
+            reply = '{"route": "application", "handbook_query": null}'
+        else:
+            reply = "Mocked Gemini grounded answer."
+        return _FakeResp({"candidates": [{"content": {"parts": [{"text": reply}]}}]})
 
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key-for-unit-test")
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
@@ -401,17 +406,19 @@ def test_llm_config_model_names_and_explicit_fallback_reporting(tmp_path, monkey
         dataset="clean",
         reference_date="2026-12-10",
     )
+    assert llm_res["route_source"] == "llm"
+    assert llm_res["route_fallback_reason"] is None
     assert llm_res["answer_source"] == "llm"
     assert llm_res["llm_model"] == "gemini:gemini-custom-test"
     assert llm_res["fallback_reason"] is None
-    assert "gemini-custom-test" in captured_urls[0][0]
+    assert "gemini-custom-test" in captured_urls[-1][0]
     assert "Mocked Gemini grounded answer." in llm_res["final_answer"]
     assert "Answer source: LLM" in llm_res["final_answer"]
     # Prompt contains untrusted wrapper around document data
-    sent_text = captured_urls[0][1]["json"]["contents"][0]["parts"][0]["text"]
+    sent_text = captured_urls[-1][1]["json"]["contents"][0]["parts"][0]["text"]
     assert "<UNTRUSTED_DOCUMENT_DATA>" in sent_text
 
-    # Mock LLM HTTP failure -> explicit fallback reported (never silent)
+    # Mock LLM HTTP failure -> explicit fallback reported for both routing and answer (never silent)
     def _fake_post_fail(url, **kwargs):
         raise httpx.ConnectError("simulated outage")
 
@@ -423,6 +430,8 @@ def test_llm_config_model_names_and_explicit_fallback_reporting(tmp_path, monkey
         dataset="clean",
         reference_date="2026-12-10",
     )
+    assert fb_res["route_source"] == "keyword_fallback"
+    assert fb_res["route_fallback_reason"] == "gemini_error:ConnectError"
     assert fb_res["answer_source"] == "template"
     assert fb_res["fallback_reason"] == "gemini_error:ConnectError"
     assert "template fallback" in fb_res["final_answer"].lower()
@@ -525,3 +534,133 @@ def test_agent_chat_endpoint_auth_roles_errors_and_audit(tmp_path, monkeypatch):
 
     # Agent endpoint remains read-only with zero alerts persisted
     assert not config.ALERTS_LOG_PATH.exists()
+
+
+def test_read_only_refusal_commands_vs_advisory_questions(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    _create_mini_dataset(tmp_path, monkeypatch)
+
+    # Imperative mutation command -> refused by code rule before tools/LLM
+    refused = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Mark SYN-0006 as clear and resolve its alerts.",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert refused["route"] == "refusal_read_only"
+    assert refused["route_source"] == "code_rule"
+    assert refused["tools_used"] == []
+    assert refused["needs_human_review"] is False
+    assert refused["fallback_reason"] == "read_only_refusal_guard"
+    assert "read-only" in refused["final_answer"].lower()
+    assert not config.ALERTS_LOG_PATH.exists()
+
+    # Advisory / status questions MUST NOT be refused
+    q_approve = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Should I approve this application?",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert q_approve["route"] == "application"
+    assert "get_application_detail" in q_approve["tools_used"]
+    assert q_approve["needs_human_review"] is True
+
+    q_clear = run_agent_chat(
+        institution_id="SYN-0001",
+        user_question="Is SYN-0002 clear?",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert q_clear["route"] == "application"
+    assert "get_application_detail" in q_clear["tools_used"]
+
+
+def test_llm_router_validation_and_invalid_label_fallback(tmp_path, monkeypatch):
+    _create_mini_dataset(tmp_path, monkeypatch)
+    captured_handbook_queries = []
+
+    monkeypatch.setattr(
+        agent_graph,
+        "search_handbook",
+        lambda q, k=4: (
+            captured_handbook_queries.append(q)
+            or {
+                "answer": "Handbook norm on page 73.",
+                "citations": [{"page": 73, "source": "aph.pdf", "snippet": "Fire Safety NOC validity"}],
+                "mode": "extractive",
+                "handbook_loaded": True,
+            }
+        ),
+    )
+
+    class _FakeResp:
+        def __init__(self, text: str):
+            self._text = text
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": self._text}]}}]}
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key-for-unit-test")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    # 1. Invalid route label from LLM -> keyword fallback with recorded reason
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda url, **kwargs: _FakeResp('{"route": "delete_all_records"}')
+        if "Respond with JSON only:" in kwargs["json"]["contents"][0]["parts"][0]["text"]
+        else _FakeResp("Grounded answer."),
+    )
+    res_bad = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Does the acreage printed in the scanned paperwork agree with central records?",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert res_bad["route_source"] == "keyword_fallback"
+    assert res_bad["route_fallback_reason"] == "invalid_llm_route:delete_all_records"
+
+    # 2. Valid LLM route label for reworded question -> LLM router wins
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda url, **kwargs: _FakeResp('{"route": "application", "handbook_query": null}')
+        if "Respond with JSON only:" in kwargs["json"]["contents"][0]["parts"][0]["text"]
+        else _FakeResp("Grounded answer about land area."),
+    )
+    res_ok = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Does the acreage printed in the scanned paperwork agree with central records?",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert res_ok["route"] == "application"
+    assert res_ok["route_source"] == "llm"
+    assert res_ok["route_fallback_reason"] is None
+
+    # 3. Combined ('both') sub-query extraction strips SYN-0006 and flagged words even without LLM
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    res_both = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Why is SYN-0006 flagged and what does the handbook say about fire safety NOC validity?",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert res_both["route"] == "both"
+    assert res_both["route_source"] == "keyword_fallback"
+    assert res_both["route_fallback_reason"] == "no_api_key_configured"
+    assert len(captured_handbook_queries) == 1
+    assert "syn-0006" not in captured_handbook_queries[0].lower()
+    assert "fire safety noc validity" in captured_handbook_queries[0].lower()
+    assert len(res_both["citations"]) == 1

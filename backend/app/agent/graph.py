@@ -27,7 +27,7 @@ _APP_SPECIFIC_KEYWORDS = (
     "verify", "verification", "ocr", "confidence", "extracted", "next",
     "application", "submitted", "authority", "mock", "overview", "summary",
     "summarize", "summarise", "problem", "wrong", "issue", "issues",
-    "finding", "findings", "this institution", "check",
+    "finding", "findings", "this institution", "check", "approve",
 )
 
 # Document/field nouns (can refer to application docs unless phrased as a general handbook rule question)
@@ -100,10 +100,27 @@ def _contains_phrase(text: str, phrases: tuple[str, ...]) -> bool:
     return False
 
 
+_VALID_LLM_ROUTES = ("application", "handbook", "both", "out_of_scope")
+
+_COMMAND_PREFIX_RE = re.compile(
+    r"^(?:(?:please|kindly)\s+|(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+    r"(mark|set|change|update|modify|override|overwrite|approve|reject|resolve|close|dismiss|delete|unflag|flag|clear)\b"
+)
+_COMMAND_TARGET_RE = re.compile(
+    r"\b(status|alerts?|findings?|application|clear|flagged|verified|revoked|manual\s+review|syn-\d{4}|it|its|this|that)\b"
+)
+_INTERROGATIVE_LEAD_RE = re.compile(
+    r"^(should\s+(?:i|we)|can\s+i|could\s+i|is|are|was|were|why|how|what|which|when|where|do|does|did)\b"
+)
+
+
 def _reset_turn_state() -> dict[str, Any]:
     """Return a clean reset dict for all per-turn fields (preserving messages)."""
     return {
         "route": "",
+        "route_source": "",
+        "route_fallback_reason": None,
+        "handbook_query": None,
         "application_data": None,
         "alerts": [],
         "audit_history": [],
@@ -116,6 +133,165 @@ def _reset_turn_state() -> dict[str, Any]:
         "llm_model": None,
         "fallback_reason": None,
     }
+
+
+def _is_write_or_status_change_request(question: str) -> bool:
+    """
+    Deterministic guard catching imperative commands to change status or resolve alerts.
+    Advisory or read questions (e.g. 'Should I approve this application?', 'Is SYN-0002 clear?')
+    are never caught as commands.
+    """
+    normalized = re.sub(r"\s+", " ", (question or "").strip().lower())
+    if not normalized:
+        return False
+
+    clauses = [
+        c.strip()
+        for c in re.split(r"[.;,\n]+|\band\b|\bthen\b", normalized)
+        if c.strip()
+    ]
+    for clause in clauses:
+        if _INTERROGATIVE_LEAD_RE.search(clause):
+            continue
+        if _COMMAND_PREFIX_RE.search(clause) and _COMMAND_TARGET_RE.search(clause):
+            return True
+    return False
+
+
+def _extract_handbook_subquery(question: str, llm_handbook_query: str | None = None) -> str:
+    """
+    Extract only the handbook-norm portion of a combined ('both') question so
+    application IDs or status words do not dilute RAG keyword-overlap gating.
+    """
+    if llm_handbook_query and llm_handbook_query.strip():
+        return llm_handbook_query.strip()
+
+    raw = (question or "").strip()
+    clauses = [c.strip() for c in re.split(r"\band\b|;", raw, flags=re.IGNORECASE) if c.strip()]
+    hb_clauses = [
+        c
+        for c in clauses
+        if _contains_phrase(c.lower(), _HANDBOOK_KEYWORDS)
+        and not re.search(r"\bsyn-\d{4}\b", c, flags=re.IGNORECASE)
+    ]
+    candidate = " ".join(hb_clauses) if hb_clauses else raw
+    candidate = re.sub(r"\bsyn-\d{4}\b", "", candidate, flags=re.IGNORECASE)
+    candidate = re.sub(
+        r"^(?:what\s+does\s+(?:the\s+)?handbook\s+say\s+about|"
+        r"what\s+(?:is|are)\s+(?:the\s+)?handbook\s+(?:rule|rules|norm|norms)\s+(?:for|on|about)|"
+        r"according\s+to\s+(?:the\s+)?handbook)\s+",
+        "",
+        candidate.strip(),
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\s+", " ", candidate).strip(" ?.,")
+    return cleaned or raw
+
+
+def _parse_llm_router_output(raw_text: str) -> tuple[str | None, str | None, str | None]:
+    """
+    Parse and validate LLM router output strictly against _VALID_LLM_ROUTES.
+    Returns (route, handbook_query, error_reason).
+    """
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE | re.DOTALL).strip()
+
+    route_val: str | None = None
+    hb_query: str | None = None
+
+    if cleaned.startswith("{"):
+        try:
+            obj = json.loads(cleaned)
+        except Exception:
+            return None, None, "invalid_llm_router_json"
+        if not isinstance(obj, dict):
+            return None, None, "invalid_llm_router_json"
+        route_raw = str(obj.get("route") or "").strip().lower()
+        route_val = route_raw
+        raw_hb = obj.get("handbook_query")
+        hb_query = str(raw_hb).strip() if isinstance(raw_hb, str) and raw_hb.strip() else None
+    else:
+        route_val = cleaned.strip('"\' ').lower().splitlines()[0].strip() if cleaned else ""
+
+    if route_val not in _VALID_LLM_ROUTES:
+        safe_val = re.sub(r"[^a-z0-9_-]", "", route_val)[:32] or "empty"
+        return None, None, f"invalid_llm_route:{safe_val}"
+    return route_val, hb_query, None
+
+
+def _classify_question_llm(
+    question: str,
+    prior_messages: list[Any],
+    institution_id: str,
+) -> tuple[str | None, str | None, str, str | None]:
+    """
+    Attempt LLM-based classification into one of _VALID_LLM_ROUTES.
+    Returns (route_or_None, handbook_query, route_source, fallback_reason).
+    """
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not gemini_key and not groq_key:
+        return None, None, "keyword_fallback", "no_api_key_configured"
+
+    history_lines = []
+    for m in prior_messages[-4:]:
+        role, content = _message_text(m)
+        history_lines.append(f"{role.upper()}: {_sanitize_untrusted_text(content[:240])}")
+
+    router_prompt = (
+        "Classify the AICTE officer's question into exactly ONE route label:\n"
+        "- application: asks about the selected institution's validation status, documents, flags, alerts, audit history, or next checks.\n"
+        "- handbook: asks about general AICTE Approval Process Handbook rules, norms, limits, or citations.\n"
+        "- both: asks about BOTH the institution's specific application data AND handbook rules.\n"
+        "- out_of_scope: unrelated topics or non-AICTE/foreign jurisdictions (for example Singapore fees or sports trivia).\n\n"
+        "Respond with JSON only: "
+        '{"route": "<application|handbook|both|out_of_scope>", "handbook_query": "<short handbook topic if route is both, else null>"}\n\n'
+        f"Selected Institution ID: {institution_id}\n"
+        f"Recent Conversation:\n{chr(10).join(history_lines) or 'None'}\n\n"
+        f"Question: {question}"
+    )
+
+    if gemini_key:
+        model = config.get_gemini_model()
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent?key={gemini_key}"
+        )
+        try:
+            resp = httpx.post(
+                url,
+                json={"contents": [{"parts": [{"text": router_prompt}]}]},
+                timeout=15.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+        except Exception as exc:
+            return None, None, "keyword_fallback", f"gemini_error:{type(exc).__name__}"
+    else:
+        model = config.get_groq_model()
+        try:
+            resp = httpx.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {groq_key}"},
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": router_prompt}],
+                    "temperature": 0.0,
+                },
+                timeout=15.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            raw_text = data["choices"][0]["message"]["content"]
+        except Exception as exc:
+            return None, None, "keyword_fallback", f"groq_error:{type(exc).__name__}"
+
+    route_val, hb_query, parse_err = _parse_llm_router_output(raw_text)
+    if parse_err or route_val is None:
+        return None, None, "keyword_fallback", parse_err or "invalid_llm_route"
+    return route_val, hb_query, "llm", None
 
 
 def _classify_question(
@@ -191,22 +367,46 @@ def _classify_question(
 
 def route_question(state: AgentState) -> dict[str, Any]:
     """
-    LangGraph node: reset per-turn state fields and decide which branch to execute.
+    LangGraph node: reset per-turn state fields, enforce deterministic write refusal first,
+    then run LLM routing with strict validation and explicit keyword fallback.
     """
     reset = _reset_turn_state()
-    route = _classify_question(
-        question=state.get("user_question", ""),
-        prior_messages=list(state.get("messages") or []),
-        institution_id=state.get("institution_id", ""),
+    question = state.get("user_question", "")
+    prior_messages = list(state.get("messages") or [])
+    institution_id = state.get("institution_id", "")
+
+    if _is_write_or_status_change_request(question):
+        reset["route"] = "refusal_read_only"
+        reset["route_source"] = "code_rule"
+        reset["route_fallback_reason"] = None
+        return reset
+
+    llm_route, hb_query, route_source, route_reason = _classify_question_llm(
+        question=question,
+        prior_messages=prior_messages,
+        institution_id=institution_id,
     )
-    reset["route"] = route
+    if llm_route is not None and route_source == "llm":
+        reset["route"] = llm_route
+        reset["route_source"] = "llm"
+        reset["route_fallback_reason"] = None
+        reset["handbook_query"] = hb_query
+        return reset
+
+    reset["route"] = _classify_question(
+        question=question,
+        prior_messages=prior_messages,
+        institution_id=institution_id,
+    )
+    reset["route_source"] = route_source
+    reset["route_fallback_reason"] = route_reason
     return reset
 
 
 def _select_branch(state: AgentState) -> str:
     """Conditional edge selector returning the next node key based on state['route']."""
     route = state.get("route", "out_of_scope")
-    if route in ("application", "handbook", "both", "out_of_scope"):
+    if route in ("application", "handbook", "both", "out_of_scope", "refusal_read_only"):
         return route
     return "out_of_scope"
 
@@ -258,12 +458,42 @@ def fetch_handbook_node(state: AgentState) -> dict[str, Any]:
 def fetch_both_node(state: AgentState) -> dict[str, Any]:
     """LangGraph node: fetch both application data/alerts and handbook passages."""
     app_bundle = _fetch_application_bundle(state)
-    hb = search_handbook(state.get("user_question", ""), k=4)
+    hb_query = _extract_handbook_subquery(
+        state.get("user_question", ""),
+        state.get("handbook_query"),
+    )
+    hb = search_handbook(hb_query, k=4)
     return {
         **app_bundle,
         "handbook_context": hb,
         "citations": list(hb.get("citations") or []),
         "tools_used": [*app_bundle["tools_used"], "search_handbook"],
+    }
+
+
+def handle_read_only_refusal_node(state: AgentState) -> dict[str, Any]:
+    """LangGraph node: refuse commands to change application status or resolve alerts."""
+    inst_id = state.get("institution_id", "")
+    answer = (
+        f"I cannot modify `{inst_id}`'s status, mark it clear, or resolve alerts because "
+        "the Officer Agent is strictly read-only. To record a decision or resolve an alert, "
+        "please use the **Findings & Officer Review** form on Application Detail or the "
+        "**Resolve** button on the Alerts page—final decisions rest with authorised AICTE officials.\n\n"
+        "[Answer source: deterministic read-only refusal rule — no data modified]"
+    )
+    user_q = state.get("user_question", "")
+    return {
+        "needs_human_review": False,
+        "tools_used": [],
+        "citations": [],
+        "final_answer": answer,
+        "answer_source": "template",
+        "llm_model": None,
+        "fallback_reason": "read_only_refusal_guard",
+        "messages": [
+            {"role": "user", "content": user_q},
+            {"role": "assistant", "content": answer},
+        ],
     }
 
 
@@ -646,6 +876,7 @@ def build_agent_graph(checkpointer: InMemorySaver | None = None):
     builder.add_node("fetch_handbook", fetch_handbook_node)
     builder.add_node("fetch_both", fetch_both_node)
     builder.add_node("handle_out_of_scope", handle_out_of_scope_node)
+    builder.add_node("handle_read_only_refusal", handle_read_only_refusal_node)
     builder.add_node("evaluate_human_review", evaluate_human_review_node)
     builder.add_node("synthesize_answer", synthesize_answer_node)
 
@@ -658,6 +889,7 @@ def build_agent_graph(checkpointer: InMemorySaver | None = None):
             "handbook": "fetch_handbook",
             "both": "fetch_both",
             "out_of_scope": "handle_out_of_scope",
+            "refusal_read_only": "handle_read_only_refusal",
         },
     )
     builder.add_edge("fetch_application", "evaluate_human_review")
@@ -666,6 +898,7 @@ def build_agent_graph(checkpointer: InMemorySaver | None = None):
     builder.add_edge("evaluate_human_review", "synthesize_answer")
     builder.add_edge("synthesize_answer", END)
     builder.add_edge("handle_out_of_scope", END)
+    builder.add_edge("handle_read_only_refusal", END)
 
     saver = checkpointer if checkpointer is not None else InMemorySaver()
     return builder.compile(checkpointer=saver)
@@ -717,6 +950,8 @@ def run_agent_chat(
         "institution_id": state["institution_id"],
         "thread_id": thread_id,
         "route": state.get("route", ""),
+        "route_source": state.get("route_source", "keyword_fallback"),
+        "route_fallback_reason": state.get("route_fallback_reason"),
         "final_answer": state.get("final_answer", ""),
         "needs_human_review": bool(state.get("needs_human_review", False)),
         "tools_used": list(state.get("tools_used") or []),
