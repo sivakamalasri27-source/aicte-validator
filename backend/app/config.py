@@ -73,6 +73,7 @@ RATE_LIMIT_MAX_REQUESTS: dict[str, int] = {
     "/upload": 30,
     "/extract": 30,
     "/rag/ask": 60,
+    "/agent/chat": 60,
 }
 
 

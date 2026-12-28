@@ -15,6 +15,7 @@ from backend.app import config
 
 # Ensure project .env is loaded (with override=False) before any settings/lifespan checks
 config.load_project_env()
+from backend.app.agent.graph import run_agent_chat
 from backend.app.alerts.alerts import (
     generate_alerts_from_validation,
     generate_alerts_from_verification,
@@ -56,7 +57,13 @@ from backend.app.core.ocr import extract_text
 from backend.app.core.pipeline import extract_application
 from backend.app.rag.explain import explain, is_handbook_loaded
 from backend.app.rag.ingest import ingest_handbook
-from backend.app.schemas import LoginRequest, RagAskRequest, ReviewRequest
+from backend.app.schemas import (
+    AgentChatRequest,
+    AgentChatResponse,
+    LoginRequest,
+    RagAskRequest,
+    ReviewRequest,
+)
 from backend.app.validation.engine import (
     ALL_RULES_APPLIED,
     clear_handbook_cache,
@@ -1039,3 +1046,145 @@ def get_reviews(
             detail="Invalid institution_id format. Expected pattern: SYN-XXXX (e.g., SYN-0001).",
         )
     return {"reviews": list_reviews(institution_id=institution_id)}
+
+
+# Read-only Officer Agent chat endpoint (officer and admin roles only; identity from JWT)
+@app.post("/agent/chat", response_model=AgentChatResponse)
+def officer_agent_chat(
+    payload: AgentChatRequest,
+    request: Request,
+    current_user: dict = Depends(require_roles("admin", "officer")),
+):
+    _enforce_rate_limit("/agent/chat", request)
+    ip = client_ip_from_request(request)
+    officer_id = current_user["username"]
+    user_role = current_user["role"]
+
+    if not INSTITUTION_ID_PATTERN.fullmatch(payload.institution_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid institution_id format. Expected pattern: SYN-XXXX (e.g., SYN-0001).",
+        )
+
+    if payload.dataset not in config.DATASET_DIRS:
+        allowed = ", ".join(sorted(config.DATASET_DIRS))
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid dataset '{payload.dataset}'. Allowed values: {allowed}.",
+        )
+
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question must not be empty.")
+    if len(question) > 500:
+        raise HTTPException(
+            status_code=400,
+            detail="Question exceeds maximum length of 500 characters.",
+        )
+
+    parsed_ref_iso: str | None = None
+    if payload.reference_date is not None:
+        try:
+            parsed_ref_iso = date.fromisoformat(payload.reference_date).isoformat()
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid reference_date format. Expected YYYY-MM-DD.",
+            ) from exc
+
+    dataset_dir = config.DATASET_DIRS[payload.dataset]
+    app_folder = (dataset_dir / payload.institution_id).resolve()
+    if app_folder.parent != dataset_dir.resolve() or not app_folder.is_dir():
+        log_validation_run(
+            institution_id=payload.institution_id,
+            dataset=payload.dataset,
+            rules_applied=["AGENT_CHAT"],
+            records_checked=[],
+            findings=[{"event": "agent_chat_not_found"}],
+            overall_status="not_found",
+            username=officer_id,
+            role=user_role,
+            ip=ip,
+            event_type="AGENT_CHAT",
+        )
+        raise HTTPException(
+            status_code=404,
+            detail=f"Application folder not found for institution '{payload.institution_id}' in dataset '{payload.dataset}'.",
+        )
+
+    try:
+        res = run_agent_chat(
+            institution_id=payload.institution_id,
+            user_question=question,
+            officer_id=officer_id,
+            user_role=user_role,
+            dataset=payload.dataset,
+            reference_date=parsed_ref_iso,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=_safe_error_detail(exc, "Invalid agent chat request."),
+        ) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=_safe_error_detail(exc, "Application folder not found."),
+        ) from exc
+    except Exception as exc:
+        log_validation_run(
+            institution_id=payload.institution_id,
+            dataset=payload.dataset,
+            rules_applied=["AGENT_CHAT"],
+            records_checked=[],
+            findings=[{"event": "agent_chat_error", "error_type": type(exc).__name__}],
+            overall_status="error",
+            username=officer_id,
+            role=user_role,
+            ip=ip,
+            event_type="AGENT_CHAT",
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=_safe_error_detail(exc, "Officer agent failed to process request."),
+        ) from exc
+
+    # Audit every chat with safe operational metadata only (never secrets or PDF/OCR text)
+    log_validation_run(
+        institution_id=payload.institution_id,
+        dataset=payload.dataset,
+        rules_applied=["AGENT_CHAT", f"ROUTE:{res['route']}"],
+        records_checked=list(res.get("tools_used") or []),
+        findings=[
+            {
+                "event": "agent_chat",
+                "route": res["route"],
+                "answer_source": res["answer_source"],
+                "llm_model": res.get("llm_model"),
+                "fallback_reason": res.get("fallback_reason"),
+                "needs_human_review": res["needs_human_review"],
+                "citation_count": len(res.get("citations") or []),
+                "question_length": len(question),
+            }
+        ],
+        overall_status="manual_review_required" if res["needs_human_review"] else "clear",
+        username=officer_id,
+        role=user_role,
+        ip=ip,
+        event_type="AGENT_CHAT",
+    )
+
+    return AgentChatResponse(
+        institution_id=res["institution_id"],
+        thread_id=res["thread_id"],
+        route=res["route"],
+        answer=res["final_answer"],
+        needs_human_review=res["needs_human_review"],
+        tools_used=res["tools_used"],
+        citations=res["citations"],
+        answer_source=res["answer_source"],
+        llm_model=res.get("llm_model"),
+        fallback_reason=res.get("fallback_reason"),
+        officer_id=officer_id,
+        role=user_role,
+    )

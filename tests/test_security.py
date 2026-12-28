@@ -166,6 +166,7 @@ def test_login_lockout_and_token_expiry():
         ("GET", "/audit"),
         ("POST", "/rag/ask"),
         ("POST", "/rag/reindex"),
+        ("POST", "/agent/chat"),
     ],
 )
 def test_all_protected_endpoints_return_401_without_token(method, path):

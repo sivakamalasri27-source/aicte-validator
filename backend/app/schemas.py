@@ -63,3 +63,37 @@ class UserPublic(BaseModel):
     role: Literal["admin", "officer", "institution"]
     institution_id: str | None = None
     active: bool = True
+
+
+class AgentCitation(BaseModel):
+    """Handbook citation returned by the read-only Officer Agent."""
+
+    page: int
+    source: str
+    snippet: str
+
+
+class AgentChatRequest(BaseModel):
+    """Request payload for POST /agent/chat (officer_id and role come strictly from JWT)."""
+
+    institution_id: str
+    question: str
+    dataset: str = "clean"
+    reference_date: str | None = None
+
+
+class AgentChatResponse(BaseModel):
+    """Structured response payload for POST /agent/chat."""
+
+    institution_id: str
+    thread_id: str
+    route: str
+    answer: str
+    needs_human_review: bool
+    tools_used: list[str]
+    citations: list[AgentCitation] = []
+    answer_source: str
+    llm_model: str | None = None
+    fallback_reason: str | None = None
+    officer_id: str
+    role: str

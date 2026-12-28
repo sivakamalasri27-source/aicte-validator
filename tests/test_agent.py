@@ -3,16 +3,21 @@
 import json
 from pathlib import Path
 
+from fastapi.testclient import TestClient
 import httpx
 import pymupdf
 import pytest
 
 from backend.app import config
+from backend.app import main as main_module
 from backend.app.agent import graph as agent_graph
 from backend.app.agent import tools as agent_tools
 from backend.app.agent.graph import build_agent_graph, run_agent_chat
 from backend.app.alerts.alerts import list_alerts
-from backend.app.audit.logger import log_validation_run
+from backend.app.audit.logger import log_validation_run, read_audit_entries
+from tests.conftest import auth_headers
+
+client = TestClient(main_module.app)
 
 
 def _create_mini_dataset(tmp_path: Path, monkeypatch) -> Path:
@@ -421,3 +426,102 @@ def test_llm_config_model_names_and_explicit_fallback_reporting(tmp_path, monkey
     assert fb_res["answer_source"] == "template"
     assert fb_res["fallback_reason"] == "gemini_error:ConnectError"
     assert "template fallback" in fb_res["final_answer"].lower()
+
+
+def test_agent_chat_endpoint_auth_roles_errors_and_audit(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    _create_mini_dataset(tmp_path, monkeypatch)
+
+    # 1. Missing token -> 401
+    no_auth = client.post(
+        "/agent/chat",
+        json={"institution_id": "SYN-0006", "question": "Why is SYN-0006 flagged?"},
+    )
+    assert no_auth.status_code == 401
+
+    # 2. Institution role -> 403 (even on its own institution)
+    inst_headers = auth_headers("institution", username="inst_syn0001", institution_id="SYN-0001")
+    inst_resp = client.post(
+        "/agent/chat",
+        json={"institution_id": "SYN-0001", "question": "Why is SYN-0001 flagged?"},
+        headers=inst_headers,
+    )
+    assert inst_resp.status_code == 403
+
+    officer_headers = auth_headers("officer", username="officer1")
+    admin_headers = auth_headers("admin", username="admin1")
+
+    # 3. Unknown institution -> 404
+    not_found = client.post(
+        "/agent/chat",
+        json={"institution_id": "SYN-9999", "question": "Why is it flagged?"},
+        headers=officer_headers,
+    )
+    assert not_found.status_code == 404
+
+    # 4. Invalid institution ID / empty question -> 400
+    assert client.post(
+        "/agent/chat",
+        json={"institution_id": "../etc", "question": "Why is it flagged?"},
+        headers=officer_headers,
+    ).status_code == 400
+    assert client.post(
+        "/agent/chat",
+        json={"institution_id": "SYN-0006", "question": "   "},
+        headers=officer_headers,
+    ).status_code == 400
+
+    # 5. Officer success -> uses JWT officer_id/role (ignores spoofed body fields),
+    # returns answer_source + fallback_reason, and writes safe audit entry without secrets or doc text
+    ok_resp = client.post(
+        "/agent/chat",
+        json={
+            "institution_id": "SYN-0006",
+            "question": "What documents are expired or missing?",
+            "dataset": "clean",
+            "reference_date": "2026-12-10",
+            "officer_id": "spoofed_user",
+            "role": "institution",
+        },
+        headers=officer_headers,
+    )
+    assert ok_resp.status_code == 200
+    body = ok_resp.json()
+    assert body["institution_id"] == "SYN-0006"
+    assert body["officer_id"] == "officer1"
+    assert body["role"] == "officer"
+    assert body["thread_id"] == "officer1:SYN-0006"
+    assert body["route"] == "application"
+    assert body["needs_human_review"] is True
+    assert body["answer_source"] == "template"
+    assert body["fallback_reason"] == "no_api_key_configured"
+    assert "get_application_detail" in body["tools_used"]
+    assert "EXPIRED_DOCUMENT" in body["answer"]
+
+    # Admin role is also allowed
+    admin_ok = client.post(
+        "/agent/chat",
+        json={
+            "institution_id": "SYN-0006",
+            "question": "What should I check next?",
+            "dataset": "clean",
+            "reference_date": "2026-12-10",
+        },
+        headers=admin_headers,
+    )
+    assert admin_ok.status_code == 200
+    assert admin_ok.json()["officer_id"] == "admin1"
+    assert admin_ok.json()["role"] == "admin"
+
+    # Verify audit entries recorded without secrets or PDF/OCR document text
+    entries = read_audit_entries(institution_id="SYN-0006", limit=10)
+    chat_entries = [e for e in entries if e.get("event_type") == "AGENT_CHAT"]
+    assert len(chat_entries) == 2
+    serialized_audit = config.AUDIT_LOG_PATH.read_text(encoding="utf-8")
+    assert "Falcon Crest" not in serialized_audit
+    assert "FIR-2026-0006" not in serialized_audit
+    assert "GEMINI_API_KEY" not in serialized_audit
+
+    # Agent endpoint remains read-only with zero alerts persisted
+    assert not config.ALERTS_LOG_PATH.exists()
