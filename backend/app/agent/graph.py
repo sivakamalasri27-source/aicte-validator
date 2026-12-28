@@ -4,6 +4,7 @@ from datetime import date
 import json
 import os
 import re
+import time
 from typing import Any
 
 import httpx
@@ -101,6 +102,63 @@ def _contains_phrase(text: str, phrases: tuple[str, ...]) -> bool:
 
 
 _VALID_LLM_ROUTES = ("application", "handbook", "both", "out_of_scope")
+_RETRYABLE_HTTP_STATUSES = frozenset({429, 503})
+_LLM_RETRY_BACKOFF_SECONDS = (1.0, 2.0)
+
+
+def _call_provider_llm(prompt: str, timeout: float = 20.0) -> tuple[str | None, str | None, str | None]:
+    """
+    Send a prompt to the configured Gemini or Groq provider with retry on 429/503.
+    Returns (text, model_label, safe_error_reason). Never includes URLs, headers, or keys in reasons.
+    """
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not gemini_key and not groq_key:
+        return None, None, "no_api_key_configured"
+
+    if gemini_key:
+        provider = "gemini"
+        model = config.get_gemini_model()
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent"
+        )
+        headers = {"x-goog-api-key": gemini_key}
+        json_body = {"contents": [{"parts": [{"text": prompt}]}]}
+    else:
+        provider = "groq"
+        model = config.get_groq_model()
+        url = "https://api.groq.com/openai/v1/chat/completions"
+        headers = {"Authorization": f"Bearer {groq_key}"}
+        json_body = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.0,
+        }
+
+    model_label = f"{provider}:{model}"
+    max_retries = len(_LLM_RETRY_BACKOFF_SECONDS)
+
+    for attempt in range(max_retries + 1):
+        try:
+            resp = httpx.post(url, headers=headers, json=json_body, timeout=timeout)
+            resp.raise_for_status()
+            data = resp.json()
+            if provider == "gemini":
+                text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            else:
+                text = data["choices"][0]["message"]["content"].strip()
+            return text, model_label, None
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code if exc.response is not None else "unknown"
+            if status_code in _RETRYABLE_HTTP_STATUSES and attempt < max_retries:
+                time.sleep(_LLM_RETRY_BACKOFF_SECONDS[attempt])
+                continue
+            return None, model_label, f"{provider}_http_{status_code}"
+        except Exception as exc:
+            return None, model_label, f"{provider}_error:{type(exc).__name__}"
+
+    return None, model_label, f"{provider}_error:RetryExhausted"
 
 _COMMAND_PREFIX_RE = re.compile(
     r"^(?:(?:please|kindly)\s+|(?:can|could|would)\s+you\s+(?:please\s+)?)?"
@@ -252,41 +310,9 @@ def _classify_question_llm(
         f"Question: {question}"
     )
 
-    if gemini_key:
-        model = config.get_gemini_model()
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={gemini_key}"
-        )
-        try:
-            resp = httpx.post(
-                url,
-                json={"contents": [{"parts": [{"text": router_prompt}]}]},
-                timeout=15.0,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
-        except Exception as exc:
-            return None, None, "keyword_fallback", f"gemini_error:{type(exc).__name__}"
-    else:
-        model = config.get_groq_model()
-        try:
-            resp = httpx.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {groq_key}"},
-                json={
-                    "model": model,
-                    "messages": [{"role": "user", "content": router_prompt}],
-                    "temperature": 0.0,
-                },
-                timeout=15.0,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            raw_text = data["choices"][0]["message"]["content"]
-        except Exception as exc:
-            return None, None, "keyword_fallback", f"groq_error:{type(exc).__name__}"
+    raw_text, _model_label, err_reason = _call_provider_llm(router_prompt, timeout=15.0)
+    if err_reason or raw_text is None:
+        return None, None, "keyword_fallback", err_reason or "llm_router_empty"
 
     route_val, hb_query, parse_err = _parse_llm_router_output(raw_text)
     if parse_err or route_val is None:
@@ -673,43 +699,7 @@ def _call_agent_llm(state: AgentState) -> tuple[str | None, str | None, str | No
         f"Officer Question: {state.get('user_question', '')}"
     )
 
-    if gemini_key:
-        model = config.get_gemini_model()
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={gemini_key}"
-        )
-        try:
-            resp = httpx.post(
-                url,
-                json={"contents": [{"parts": [{"text": prompt}]}]},
-                timeout=25.0,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            return text, f"gemini:{model}", None
-        except Exception as exc:
-            return None, f"gemini:{model}", f"gemini_error:{type(exc).__name__}"
-
-    model = config.get_groq_model()
-    try:
-        resp = httpx.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {groq_key}"},
-            json={
-                "model": model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.0,
-            },
-            timeout=25.0,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        text = data["choices"][0]["message"]["content"].strip()
-        return text, f"groq:{model}", None
-    except Exception as exc:
-        return None, f"groq:{model}", f"groq_error:{type(exc).__name__}"
+    return _call_provider_llm(prompt, timeout=25.0)
 
 
 def _build_template_answer(state: AgentState) -> str:

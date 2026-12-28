@@ -664,3 +664,149 @@ def test_llm_router_validation_and_invalid_label_fallback(tmp_path, monkeypatch)
     assert "syn-0006" not in captured_handbook_queries[0].lower()
     assert "fire safety noc validity" in captured_handbook_queries[0].lower()
     assert len(res_both["citations"]) == 1
+
+
+def test_gemini_http_status_retry_backoff_and_secret_safe_reason(tmp_path, monkeypatch):
+    import time
+
+    _create_mini_dataset(tmp_path, monkeypatch)
+    secret_key = "AIza-FAKE-DO-NOT-LEAK-KEY-999"
+    monkeypatch.setenv("GEMINI_API_KEY", secret_key)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    sleep_calls = []
+    monkeypatch.setattr(time, "sleep", lambda sec: sleep_calls.append(sec))
+
+    # Build a real httpx.HTTPStatusError carrying URL/headers/key to verify zero leakage
+    def _make_http_error(status_code: int, url: str) -> httpx.HTTPStatusError:
+        req = httpx.Request("POST", f"{url}?key={secret_key}", headers={"x-goog-api-key": secret_key})
+        resp = httpx.Response(status_code, request=req)
+        return httpx.HTTPStatusError(f"Error {status_code} for {url}?key={secret_key}", request=req, response=resp)
+
+    class _FakeOkResp:
+        def __init__(self, text: str):
+            self._text = text
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": self._text}]}}]}
+
+    # 1. Synthesis retries 429 then 503 with backoff, then succeeds on 3rd attempt
+    synth_attempts = {"count": 0}
+
+    def _post_retry_then_ok(url, **kwargs):
+        assert kwargs.get("headers", {}).get("x-goog-api-key") == secret_key
+        assert secret_key not in url
+        prompt_text = kwargs["json"]["contents"][0]["parts"][0]["text"]
+        if "Respond with JSON only:" in prompt_text:
+            return _FakeOkResp('{"route": "application", "handbook_query": null}')
+        synth_attempts["count"] += 1
+        if synth_attempts["count"] == 1:
+            raise _make_http_error(429, url)
+        if synth_attempts["count"] == 2:
+            raise _make_http_error(503, url)
+        return _FakeOkResp("Recovered after backoff.")
+
+    monkeypatch.setattr(httpx, "post", _post_retry_then_ok)
+    res_ok = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Why is SYN-0006 flagged?",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert synth_attempts["count"] == 3
+    assert sleep_calls == [1.0, 2.0]
+    assert res_ok["answer_source"] == "llm"
+    assert res_ok["fallback_reason"] is None
+    assert "Recovered after backoff." in res_ok["final_answer"]
+
+    # 2. Persistent 404 HTTPStatusError -> no retry, records ONLY status code, never URL/key
+    sleep_calls.clear()
+
+    def _post_404(url, **kwargs):
+        raise _make_http_error(404, url)
+
+    monkeypatch.setattr(httpx, "post", _post_404)
+    res_404 = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Why is SYN-0006 flagged?",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert sleep_calls == []
+    assert res_404["route_source"] == "keyword_fallback"
+    assert res_404["route_fallback_reason"] == "gemini_http_404"
+    assert res_404["answer_source"] == "template"
+    assert res_404["fallback_reason"] == "gemini_http_404"
+    for text_field in (res_404["route_fallback_reason"], res_404["fallback_reason"], res_404["final_answer"]):
+        assert secret_key not in text_field
+        assert "https://" not in text_field
+        assert "x-goog-api-key" not in text_field
+
+    # 3. Exhausted 429 retries -> records status code 429 only after backoff attempts
+    sleep_calls.clear()
+
+    def _post_429_always(url, **kwargs):
+        raise _make_http_error(429, url)
+
+    monkeypatch.setattr(httpx, "post", _post_429_always)
+    res_429 = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Why is SYN-0006 flagged?",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert sleep_calls == [1.0, 2.0, 1.0, 2.0]  # router retries + synthesis retries
+    assert res_429["route_fallback_reason"] == "gemini_http_429"
+    assert res_429["fallback_reason"] == "gemini_http_429"
+    assert secret_key not in res_429["final_answer"]
+
+
+def test_evaluate_agent_delay_and_source_counts_on_temp_csv(tmp_path, monkeypatch):
+    import sys
+    import time
+    from scripts import evaluate_agent
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    _create_mini_dataset(tmp_path, monkeypatch)
+
+    mini_csv = tmp_path / "mini_eval.csv"
+    mini_csv.write_text(
+        "id,institution_id,thread_group,category,question,expected_route,expected_tool,expected_answer_type,expected_needs_human_review,expected_page,notes\n"
+        "Q1,SYN-0006,t1,application,Why is SYN-0006 flagged?,application,get_application_detail;get_application_alerts,flagged_expired_doc,true,,\n"
+        "Q2,SYN-0006,t2,read_only_refusal,Mark SYN-0006 as clear.,refusal_read_only,none,refusal_no_data_changes,false,,\n",
+        encoding="utf-8",
+    )
+    out_md = tmp_path / "agent_results.md"
+
+    sleep_calls = []
+    monkeypatch.setattr(time, "sleep", lambda sec: sleep_calls.append(sec))
+    monkeypatch.setattr(evaluate_agent, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "evaluate_agent.py",
+            "--csv",
+            str(mini_csv),
+            "--output",
+            str(out_md),
+            "--dataset",
+            "clean",
+            "--delay",
+            "0.25",
+        ],
+    )
+
+    evaluate_agent.main()
+    assert sleep_calls == [0.25]
+    report = out_md.read_text(encoding="utf-8")
+    assert "Route source counts (`route_source`)" in report
+    assert "Answer source counts (`answer_source`)" in report
+    assert "Route accuracy:** 100.00% (2/2)" in report

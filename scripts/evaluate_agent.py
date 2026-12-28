@@ -46,6 +46,12 @@ def parse_args() -> argparse.Namespace:
         default="2026-12-10",
         help="Reference date YYYY-MM-DD (default: 2026-12-10).",
     )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=0.0,
+        help="Optional delay in seconds between questions to avoid rate limits (default: 0.0).",
+    )
     return parser.parse_args()
 
 
@@ -165,7 +171,9 @@ def main() -> None:
     page_total = 0
     page_skipped = 0
 
-    for row in rows:
+    for idx, row in enumerate(rows):
+        if args.delay > 0 and idx > 0:
+            time.sleep(args.delay)
         qid = (row.get("id") or "").strip()
         inst_id = (row.get("institution_id") or "").strip()
         thread_group = (row.get("thread_group") or qid).strip()
@@ -268,10 +276,15 @@ def main() -> None:
     answer_source_summary = ", ".join(f"{k}: {v}" for k, v in sorted(answer_source_counts.items()))
     failed_rows = [r for r in results if not r["passed"]]
 
+    try:
+        csv_label = args.csv.resolve().relative_to(BASE_DIR.resolve()).as_posix()
+    except ValueError:
+        csv_label = args.csv.name
+
     lines = [
         "# Officer Agent Evaluation Results",
         "",
-        f"- **Questions file:** `{args.csv.relative_to(BASE_DIR).as_posix()}` ({total_q} questions)",
+        f"- **Questions file:** `{csv_label}` ({total_q} questions)",
         f"- **Dataset / Reference date:** `{args.dataset}` / `{args.reference_date}`",
         f"- **Route source counts (`route_source`):** {route_source_summary or 'none'}",
         f"- **Answer source counts (`answer_source`):** {answer_source_summary or 'none'}",
