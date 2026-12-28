@@ -84,6 +84,19 @@ def get_cors_origins() -> list[str]:
     raw = os.environ.get("CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501")
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
+
+# Configurable LLM model names (reusing existing GEMINI_API_KEY / GROQ_API_KEY providers)
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
+
+
+def get_gemini_model() -> str:
+    return os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+
+
+def get_groq_model() -> str:
+    return os.environ.get("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip() or DEFAULT_GROQ_MODEL
+
 # Mock authority simulation defaults (seed, outage rate, artificial delay)
 MOCK_AUTHORITY_SEED = 42
 MOCK_AUTHORITY_OUTAGE_RATE = 0.05

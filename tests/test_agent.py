@@ -1,0 +1,423 @@
+"""Unit tests for Phase 2 read-only LangGraph Officer Agent & Tools."""
+
+import json
+from pathlib import Path
+
+import httpx
+import pymupdf
+import pytest
+
+from backend.app import config
+from backend.app.agent import graph as agent_graph
+from backend.app.agent import tools as agent_tools
+from backend.app.agent.graph import build_agent_graph, run_agent_chat
+from backend.app.alerts.alerts import list_alerts
+from backend.app.audit.logger import log_validation_run
+
+
+def _create_mini_dataset(tmp_path: Path, monkeypatch) -> Path:
+    """Create a 2-institution synthetic dataset in tmp_path (one expired, one clean)."""
+    ds_dir = tmp_path / "mini_clean"
+    records = []
+    registry = {}
+
+    specs = [
+        ("SYN-0001", "Aurora Valley Institute of Technology", "29/05/2027", "2027-05-29", "active"),
+        ("SYN-0006", "Falcon Crest Institute of Management", "08/05/2026", "2026-05-08", "active"),
+    ]
+    for inst_id, name, valid_dmy, valid_iso, auth_status in specs:
+        num = inst_id.split("-")[1]
+        folder = ds_dir / inst_id
+        folder.mkdir(parents=True, exist_ok=True)
+        docs_spec = [
+            (
+                "affidavit.pdf",
+                "AFF",
+                "affidavit",
+                [
+                    f"Institution Name: {name}",
+                    f"Institution ID: {inst_id}",
+                    "Document Date: 15/05/2026",
+                    f"Reference No: AFF-2026-{num}",
+                ],
+            ),
+            (
+                "land_document.pdf",
+                "LND",
+                "land_document",
+                [
+                    f"Institution Name: {name}",
+                    f"Institution ID: {inst_id}",
+                    "Document Date: 20/05/2026",
+                    "Land Area: 3.5 acres",
+                    f"Reference No: LND-2026-{num}",
+                ],
+            ),
+            (
+                "building_cert.pdf",
+                "BLD",
+                "building_completion_certificate",
+                [
+                    f"Institution Name: {name}",
+                    f"Institution ID: {inst_id}",
+                    "Document Date: 10/06/2026",
+                    f"Reference No: BLD-2026-{num}",
+                ],
+            ),
+            (
+                "fire_noc.pdf",
+                "FIR",
+                "fire_safety_noc",
+                [
+                    f"Institution Name: {name}",
+                    f"Institution ID: {inst_id}",
+                    "Document Date: 02/05/2026",
+                    f"Valid Until: {valid_dmy}",
+                    f"Reference No: FIR-2026-{num}",
+                ],
+            ),
+        ]
+        for fname, prefix, doc_type, lines in docs_spec:
+            pdf = pymupdf.open()
+            page = pdf.new_page()
+            y = 72
+            for line in lines:
+                page.insert_text((72, y), line)
+                y += 18
+            pdf.save(str(folder / fname))
+            pdf.close()
+
+            ref_no = f"{prefix}-2026-{num}"
+            registry[ref_no] = {
+                "reference_number": ref_no,
+                "document_type": doc_type,
+                "institution_id": inst_id,
+                "issued_to_name": name,
+                "issue_date": "2026-05-02",
+                "valid_until": valid_iso if doc_type == "fire_safety_noc" else None,
+                "status": auth_status,
+            }
+
+        records.append(
+            {
+                "institution_id": inst_id,
+                "name": name,
+                "approved_intake": 240,
+                "previous_eoa_year": 2025,
+                "land_area_acres": 3.5,
+                "ter_paid": True,
+            }
+        )
+
+    records_path = tmp_path / "mock_aicte_records.json"
+    records_path.write_text(json.dumps(records), encoding="utf-8")
+    reg_path = tmp_path / "mock_authority_registry.json"
+    reg_path.write_text(json.dumps(registry), encoding="utf-8")
+
+    monkeypatch.setattr(config, "DATASET_DIRS", {"clean": ds_dir})
+    monkeypatch.setattr(config, "MOCK_RECORDS_PATH", records_path)
+    monkeypatch.setattr(config, "MOCK_AUTHORITY_REGISTRY_PATH", reg_path)
+    monkeypatch.setattr("backend.app.validation.engine.MOCK_RECORDS_PATH", records_path)
+    monkeypatch.setattr("backend.app.verification.mock_authority.MOCK_AUTHORITY_REGISTRY_PATH", reg_path)
+    monkeypatch.setattr("backend.app.verification.service.MOCK_AUTHORITY_REGISTRY_PATH", reg_path)
+    return ds_dir
+
+
+def test_agent_tools_are_strictly_read_only(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    ds_dir = _create_mini_dataset(tmp_path, monkeypatch)
+
+    alerts_file = config.ALERTS_LOG_PATH
+    audit_file = config.AUDIT_LOG_PATH
+    reviews_file = config.REVIEWS_LOG_PATH
+
+    before_files = {p.name: p.read_bytes() for p in sorted((ds_dir / "SYN-0006").glob("*.pdf"))}
+    assert not alerts_file.exists()
+    assert not audit_file.exists()
+    assert not reviews_file.exists()
+
+    detail = agent_tools.get_application_detail("SYN-0006", dataset="clean", reference_date="2026-12-10")
+    assert detail["overall_status"] == "flagged"
+    assert any(f["rule_id"] == "EXPIRED_DOCUMENT" for f in detail["findings"])
+
+    alerts = agent_tools.get_application_alerts("SYN-0006", dataset="clean", reference_date="2026-12-10")
+    assert alerts == []
+
+    # Calling full agent graph must also not create alerts, audit entries, or modify PDFs
+    res = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Why is this application flagged?",
+        officer_id="officer1",
+        user_role="officer",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert res["needs_human_review"] is True
+    assert list_alerts(alerts_path=alerts_file) == []
+    assert not alerts_file.exists()
+    assert not audit_file.exists()
+    assert not reviews_file.exists()
+    after_files = {p.name: p.read_bytes() for p in sorted((ds_dir / "SYN-0006").glob("*.pdf"))}
+    assert before_files == after_files
+
+
+def test_routing_followup_handbook_both_and_out_of_scope(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    _create_mini_dataset(tmp_path, monkeypatch)
+
+    # Mock search_handbook so test stays fast & deterministic without Chroma on tmp corpus
+    monkeypatch.setattr(
+        agent_graph,
+        "search_handbook",
+        lambda q, k=4: (
+            {
+                "answer": "Not found in the handbook.",
+                "citations": [],
+                "mode": "extractive",
+                "handbook_loaded": True,
+            }
+            if "cricket" in q.lower()
+            else {
+                "answer": "According to the AICTE Approval Process Handbook (aph.pdf, page 72): Fire Safety NOC must be valid.",
+                "citations": [{"page": 72, "source": "aph.pdf", "snippet": "Fire Safety NOC validity norm"}],
+                "mode": "extractive",
+                "handbook_loaded": True,
+            }
+        ),
+    )
+
+    graph = build_agent_graph()
+
+    # 1. Application question -> routes to application + sets needs_human_review for SYN-0006
+    t1 = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Why is SYN-0006 flagged?",
+        officer_id="officer1",
+        user_role="officer",
+        dataset="clean",
+        reference_date="2026-12-10",
+        graph=graph,
+    )
+    assert t1["route"] == "application"
+    assert set(t1["tools_used"]) == {"get_application_detail", "get_application_alerts"}
+    assert t1["needs_human_review"] is True
+    assert "human aicte officer makes the final decision" in t1["final_answer"].lower()
+    assert t1["answer_source"] == "template"
+
+    # 2. Conversational follow-up on same thread -> routes to application and uses Fire NOC data
+    t2 = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="What about its fire NOC?",
+        officer_id="officer1",
+        user_role="officer",
+        dataset="clean",
+        reference_date="2026-12-10",
+        graph=graph,
+    )
+    assert t2["route"] == "application"
+    assert "2026-05-08" in t2["final_answer"]
+    assert t2["messages_count"] == 4  # 2 turns x (user + assistant)
+
+    # 3. Rule-only question on SAME thread -> resets prior app fields and needs_human_review
+    t3 = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="What does the handbook rule say about Fire Safety NOC?",
+        officer_id="officer1",
+        user_role="officer",
+        dataset="clean",
+        reference_date="2026-12-10",
+        graph=graph,
+    )
+    assert t3["route"] == "handbook"
+    assert t3["tools_used"] == ["search_handbook"]
+    assert t3["needs_human_review"] is False
+    assert len(t3["citations"]) == 1 and t3["citations"][0]["page"] == 72
+
+    # 4. Combined question -> both
+    t4 = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Why is this application flagged and what does the handbook say about fire norms?",
+        officer_id="officer1",
+        user_role="officer",
+        dataset="clean",
+        reference_date="2026-12-10",
+        graph=graph,
+    )
+    assert t4["route"] == "both"
+    assert "get_application_detail" in t4["tools_used"]
+    assert "search_handbook" in t4["tools_used"]
+    assert t4["needs_human_review"] is True
+
+    # 5. Out-of-scope question on SAME thread -> resets needs_human_review & tools_used
+    t5 = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Who won the cricket world cup?",
+        officer_id="officer1",
+        user_role="officer",
+        dataset="clean",
+        reference_date="2026-12-10",
+        graph=graph,
+    )
+    assert t5["route"] == "out_of_scope"
+    assert t5["tools_used"] == []
+    assert t5["citations"] == []
+    assert t5["needs_human_review"] is False
+    assert "not found" in t5["final_answer"].lower()
+
+
+def test_audit_history_only_for_officer_and_admin(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    _create_mini_dataset(tmp_path, monkeypatch)
+    log_validation_run(
+        institution_id="SYN-0001",
+        dataset="clean",
+        rules_applied=["MISSING_DOCUMENT"],
+        records_checked=["affidavit.pdf"],
+        findings=[],
+        overall_status="clear",
+        username="officer1",
+        role="officer",
+    )
+
+    officer_res = run_agent_chat(
+        institution_id="SYN-0001",
+        user_question="Show me the audit history for this application.",
+        officer_id="officer1",
+        user_role="officer",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert "get_audit_history" in officer_res["tools_used"]
+
+    inst_res = run_agent_chat(
+        institution_id="SYN-0001",
+        user_question="Show me the audit history for this application.",
+        officer_id="inst_syn0001",
+        user_role="institution",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert "get_audit_history" not in inst_res["tools_used"]
+
+
+def test_state_resets_per_turn_inside_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    _create_mini_dataset(tmp_path, monkeypatch)
+
+    monkeypatch.setattr(
+        agent_graph,
+        "search_handbook",
+        lambda q, k=4: {
+            "answer": "Handbook lease rule on page 74.",
+            "citations": [{"page": 74, "source": "aph.pdf", "snippet": "Minimum lease period"}],
+            "mode": "extractive",
+            "handbook_loaded": True,
+        },
+    )
+
+    graph = build_agent_graph()
+    cfg = {"configurable": {"thread_id": "officer1:SYN-0006"}}
+
+    # Turn 1 populates application_data, tools_used, needs_human_review
+    state1 = graph.invoke(
+        {
+            "institution_id": "SYN-0006",
+            "officer_id": "officer1",
+            "user_role": "officer",
+            "dataset": "clean",
+            "reference_date": "2026-12-10",
+            "user_question": "Why is SYN-0006 flagged?",
+        },
+        config=cfg,
+    )
+    assert state1["application_data"] is not None
+    assert state1["needs_human_review"] is True
+
+    # Turn 2 invokes WITHOUT manually passing application_data=None; route_question must reset it
+    state2 = graph.invoke(
+        {
+            "institution_id": "SYN-0006",
+            "officer_id": "officer1",
+            "user_role": "officer",
+            "dataset": "clean",
+            "reference_date": "2026-12-10",
+            "user_question": "What does the handbook say about minimum lease period?",
+        },
+        config=cfg,
+    )
+    assert state2["application_data"] is None
+    assert state2["alerts"] == []
+    assert state2["tools_used"] == ["search_handbook"]
+    assert state2["needs_human_review"] is False
+    assert len(state2["messages"]) == 4
+
+
+def test_llm_config_model_names_and_explicit_fallback_reporting(tmp_path, monkeypatch):
+    _create_mini_dataset(tmp_path, monkeypatch)
+
+    # Verify default model names and configurability
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    assert config.get_gemini_model() == "gemini-3.5-flash-lite"
+    assert config.get_groq_model() == "llama-3.1-8b-instant"
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-custom-test")
+    assert config.get_gemini_model() == "gemini-custom-test"
+
+    # Mock successful Gemini response -> answer_source == "llm"
+    captured_urls = []
+
+    class _FakeResp:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    def _fake_post_ok(url, **kwargs):
+        captured_urls.append((url, kwargs))
+        return _FakeResp({"candidates": [{"content": {"parts": [{"text": "Mocked Gemini grounded answer."}]}}]})
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key-for-unit-test")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(httpx, "post", _fake_post_ok)
+
+    llm_res = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Why is this application flagged?",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert llm_res["answer_source"] == "llm"
+    assert llm_res["llm_model"] == "gemini:gemini-custom-test"
+    assert llm_res["fallback_reason"] is None
+    assert "gemini-custom-test" in captured_urls[0][0]
+    assert "Mocked Gemini grounded answer." in llm_res["final_answer"]
+    assert "Answer source: LLM" in llm_res["final_answer"]
+    # Prompt contains untrusted wrapper around document data
+    sent_text = captured_urls[0][1]["json"]["contents"][0]["parts"][0]["text"]
+    assert "<UNTRUSTED_DOCUMENT_DATA>" in sent_text
+
+    # Mock LLM HTTP failure -> explicit fallback reported (never silent)
+    def _fake_post_fail(url, **kwargs):
+        raise httpx.ConnectError("simulated outage")
+
+    monkeypatch.setattr(httpx, "post", _fake_post_fail)
+    fb_res = run_agent_chat(
+        institution_id="SYN-0006",
+        user_question="Why is this application flagged?",
+        officer_id="officer1",
+        dataset="clean",
+        reference_date="2026-12-10",
+    )
+    assert fb_res["answer_source"] == "template"
+    assert fb_res["fallback_reason"] == "gemini_error:ConnectError"
+    assert "template fallback" in fb_res["final_answer"].lower()

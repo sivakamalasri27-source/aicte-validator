@@ -12,6 +12,7 @@ os.environ.setdefault(
 
 from backend.app import config
 from backend.app import main as main_module
+from backend.app.agent import graph as agent_graph
 from backend.app.alerts import alerts as alerts_module
 from backend.app.auth import security as security_module
 from backend.app.auth import users as users_module
@@ -95,9 +96,11 @@ def _isolate_data_paths_and_caches(tmp_path, monkeypatch):
     ocr_module.clear_ocr_cache()
     engine_module.clear_validation_cache()
     verification_service.clear_verification_cache()
+    agent_graph.clear_agent_memory()
     yield
     security_module.clear_security_state()
     main_module._APPLICATIONS_CACHE.clear()
     ocr_module.clear_ocr_cache()
     engine_module.clear_validation_cache()
     verification_service.clear_verification_cache()
+    agent_graph.clear_agent_memory()
