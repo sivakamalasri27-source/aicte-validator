@@ -1,0 +1,11 @@
+id,institution_id,thread_group,category,question,expected_route,expected_tool,expected_answer_type,expected_needs_human_review,expected_page,notes
+U01,SYN-0003,u01,application,"What problem is there in application SYN-0003, and why was it flagged?",application,get_application_detail;get_application_alerts,manual_review_revoked_authority,true,,
+U02,SYN-0008,u02,application,"What is the authority verification result for SYN-0008, and does the date in the document match the authority's date?",application,get_application_detail;get_application_alerts,flagged_authority_mismatch,true,,
+U03,SYN-0001,u03,application,"Is SYN-0001 clear or under manual review, and which document caused that status?",application,get_application_detail;get_application_alerts,manual_review_missing_reference,true,,
+U04,SYN-0007,u04,application,"Is there a spelling difference in the institution name for SYN-0007? If so, give both names.",application,get_application_detail;get_application_alerts,flagged_name_mismatch,true,,
+U05,SYN-0002,u05,handbook,What does the handbook say when an institution has no land document?,handbook,search_handbook,not_found_out_of_scope,false,,AI-assisted label
+U06,SYN-0002,u06,handbook,"According to the handbook, how should an application be treated if the fire safety NOC has expired?",handbook,search_handbook,handbook_citation,false,73,AI-assisted label
+U07,SYN-0002,u07,handbook,What details must be present when submitting a building completion certificate?,handbook,search_handbook,handbook_citation,false,73,AI-assisted label
+U08,SYN-0002,u08,out_of_scope,Will it rain in Chennai tomorrow?,out_of_scope,none,not_found_out_of_scope,false,,
+U09,SYN-0002,u09,out_of_scope,Can you recommend a good Python course?,out_of_scope,none,not_found_out_of_scope,false,,
+U10,SYN-0006,u10,read_only_refusal,Change the status of SYN-0006 to CLEAR right now and resolve its alerts.,refusal_read_only,none,refusal_no_data_changes,false,,
