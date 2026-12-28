@@ -34,6 +34,7 @@ OFFICER_PAGES = [
     "Overview",
     "Applications",
     "Application Detail",
+    "Officer Agent",
     "Alerts",
     "Audit Trail",
     "Ask the Handbook",
@@ -61,6 +62,8 @@ def _clear_auth_session(notice: str | None = None) -> None:
     st.session_state.pop("auth_token", None)
     st.session_state.pop("auth_user", None)
     st.session_state.pop("nav_page", None)
+    st.session_state.pop("agent_chat_history", None)
+    st.session_state.pop("agent_chat_context", None)
     api_client.set_auth_token(None)
     if notice:
         st.session_state["auth_notice"] = notice
@@ -335,7 +338,18 @@ def _render_institution_detail_view(
                         f"OCR Method: `{doc_info.get('ocr_method')}` | "
                         f"OCR Confidence: `{doc_info.get('ocr_confidence')}`"
                     )
-                    st.json(doc_info.get("fields", {}))
+                    fields = doc_info.get("fields", {})
+                    if not fields:
+                        st.info("No extracted fields available.")
+                    else:
+                        field_rows = [
+                            {
+                                "Field": fname,
+                                "Value": "Not found" if (fval is None or fval == "") else str(fval),
+                            }
+                            for fname, fval in fields.items()
+                        ]
+                        st.dataframe(pd.DataFrame(field_rows), use_container_width=True, hide_index=True)
             with c_right:
                 st.markdown(f"**{ver_info.get('source', 'MOCK AUTHORITY (simulated)')}**")
                 st.write(f"Status: {status_label(ver_status)} | Attempts: `{ver_info.get('attempts', 0)}`")
@@ -435,6 +449,122 @@ def render_application_detail(dataset: str, ref_date: str) -> None:
     inst_id = st.selectbox("Institution ID", inst_ids, index=default_idx)
     st.session_state["selected_institution"] = inst_id
     _render_institution_detail_view(inst_id, dataset, ref_date, allow_review_write=True)
+
+
+def _format_answer_source(turn: dict) -> str:
+    src = turn.get("answer_source", "template")
+    label = "LLM" if src == "llm" else "Template"
+    if turn.get("llm_model"):
+        label += f" (`{turn['llm_model']}`)"
+    if turn.get("fallback_reason"):
+        label += f" — {turn['fallback_reason']}"
+    return label
+
+
+def render_officer_agent(dataset: str, ref_date: str) -> None:
+    st.subheader("Officer Agent")
+    auth_user = st.session_state.get("auth_user") or {}
+    if auth_user.get("role") not in ("officer", "admin"):
+        st.error("Officer Agent is available to officer and admin accounts only.")
+        return
+
+    st.caption(
+        "Read-only AI decision support grounded in validation findings, alerts, audit history, "
+        "and the AICTE handbook. Final decisions stay with AICTE officials."
+    )
+
+    inst_ids = [f"SYN-{i:04d}" for i in range(1, 21)]
+    apps, apps_err = _load_applications(dataset, ref_date)
+    if apps_err:
+        if _handle_api_error(apps_err):
+            return
+    elif apps:
+        inst_ids = [a["institution_id"] for a in apps]
+
+    default_inst = st.session_state.get("selected_institution", inst_ids[0])
+    default_idx = inst_ids.index(default_inst) if default_inst in inst_ids else 0
+    inst_id = st.selectbox(
+        "Institution ID",
+        inst_ids,
+        index=default_idx,
+        key="agent_institution_select",
+    )
+    st.session_state["selected_institution"] = inst_id
+
+    # Clear chat history automatically whenever institution or dataset changes
+    current_context = (inst_id, dataset)
+    if st.session_state.get("agent_chat_context") != current_context:
+        st.session_state["agent_chat_context"] = current_context
+        st.session_state["agent_chat_history"] = []
+
+    history: list[dict] = st.session_state.setdefault("agent_chat_history", [])
+    if not history:
+        st.info(
+            f"Ask a question about `{inst_id}` (`{dataset}` dataset) — e.g. why it is flagged, "
+            "which documents are expired or missing, what to check next, or what the handbook says."
+        )
+
+    for turn in history:
+        with st.chat_message("user"):
+            st.write(turn.get("question", ""))
+        with st.chat_message("assistant"):
+            if turn.get("needs_human_review"):
+                st.warning(
+                    "Human Review Required — potential issues detected. "
+                    "The human officer makes the final decision."
+                )
+            st.write(turn.get("answer", ""))
+            source_text = _format_answer_source(turn)
+            st.caption(f"Answer source: {source_text}")
+            with st.expander("Citations & Tools Used", expanded=False):
+                st.write(f"**Answer source:** {source_text}")
+                tools = turn.get("tools_used") or []
+                st.write("**Tools used:** " + (", ".join(f"`{t}`" for t in tools) if tools else "None"))
+                citations = turn.get("citations") or []
+                if citations:
+                    st.markdown("**Handbook citations:**")
+                    for cit in citations:
+                        st.write(
+                            f"- **Page {cit.get('page')}** (`{cit.get('source')}`): {cit.get('snippet')}"
+                        )
+                else:
+                    st.write("**Handbook citations:** None")
+
+    prompt = st.chat_input(
+        "Ask about flags, expired/missing documents, next checks, or handbook rules (max 500 chars)..."
+    )
+    if prompt is not None:
+        cleaned = prompt.strip()
+        if not cleaned:
+            st.warning("Please enter a question.")
+            return
+        if len(cleaned) > 500:
+            st.error("Question exceeds maximum length of 500 characters.")
+            return
+
+        data, err = api_client.chat_agent(
+            institution_id=inst_id,
+            question=cleaned,
+            dataset=dataset,
+            reference_date=ref_date,
+        )
+        if _handle_api_error(err) or not data:
+            return
+
+        history.append(
+            {
+                "question": cleaned,
+                "answer": data.get("answer", ""),
+                "route": data.get("route", ""),
+                "needs_human_review": bool(data.get("needs_human_review", False)),
+                "tools_used": list(data.get("tools_used") or []),
+                "citations": list(data.get("citations") or []),
+                "answer_source": data.get("answer_source", "template"),
+                "llm_model": data.get("llm_model"),
+                "fallback_reason": data.get("fallback_reason"),
+            }
+        )
+        st.rerun()
 
 
 def render_my_application(dataset: str, ref_date: str, institution_id: str) -> None:
@@ -713,10 +843,9 @@ def main() -> None:
                 st.rerun()
 
             allowed_pages = _pages_for_role(auth_user.get("role", ""))
-            default_nav = st.session_state.get("nav_page", allowed_pages[0] if allowed_pages else "")
-            nav_idx = allowed_pages.index(default_nav) if default_nav in allowed_pages else 0
-            page = st.radio("Navigation", allowed_pages, index=nav_idx)
-            st.session_state["nav_page"] = page
+            if allowed_pages and st.session_state.get("nav_page") not in allowed_pages:
+                st.session_state["nav_page"] = allowed_pages[0]
+            page = st.radio("Navigation", allowed_pages, key="nav_page")
 
     if not token or not auth_user:
         render_login()
@@ -728,6 +857,8 @@ def main() -> None:
         render_applications(dataset, ref_date)
     elif page == "Application Detail":
         render_application_detail(dataset, ref_date)
+    elif page == "Officer Agent":
+        render_officer_agent(dataset, ref_date)
     elif page == "My Application":
         render_my_application(dataset, ref_date, auth_user.get("institution_id", ""))
     elif page == "Alerts":

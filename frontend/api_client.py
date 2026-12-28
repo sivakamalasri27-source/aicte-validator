@@ -255,3 +255,19 @@ def extract_uploaded_pdf(
         "/extract",
         files={"file": (filename, file_bytes, "application/pdf")},
     )
+
+
+def chat_agent(
+    institution_id: str,
+    question: str,
+    dataset: str = "clean",
+    reference_date: str | None = None,
+) -> tuple[dict | None, str | None]:
+    payload: dict = {
+        "institution_id": institution_id,
+        "question": question,
+        "dataset": dataset,
+    }
+    if reference_date:
+        payload["reference_date"] = reference_date
+    return _request("POST", "/agent/chat", json_body=payload)

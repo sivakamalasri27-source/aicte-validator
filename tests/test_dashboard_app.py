@@ -91,7 +91,54 @@ def _mock_api(monkeypatch, role: str = "officer", institution_id: str | None = N
     monkeypatch.setattr(
         api_client,
         "extract_application",
-        lambda institution_id, dataset="clean": ({"institution_id": institution_id, "documents": {}}, None),
+        lambda institution_id, dataset="clean": (
+            {
+                "institution_id": institution_id,
+                "documents": {
+                    "affidavit": {
+                        "status": "present",
+                        "filename": "affidavit.pdf",
+                        "ocr_method": "text",
+                        "ocr_confidence": None,
+                        "fields": {
+                            "institution_name": "Aurora Valley Institute",
+                            "institution_id": institution_id,
+                            "document_date": "2026-05-15",
+                            "land_area_acres": None,
+                            "valid_until": None,
+                        },
+                    }
+                },
+            },
+            None,
+        ),
+    )
+    monkeypatch.setattr(
+        api_client,
+        "chat_agent",
+        lambda institution_id, question, dataset="clean", reference_date=None: (
+            {
+                "institution_id": institution_id,
+                "thread_id": f"{role}_demo:{institution_id}",
+                "route": "both",
+                "answer": f"Mocked agent insight for {institution_id} ({dataset}): fire NOC expired.",
+                "needs_human_review": True,
+                "tools_used": ["get_application_detail", "get_application_alerts", "search_handbook"],
+                "citations": [
+                    {
+                        "page": 72,
+                        "source": "aph.pdf",
+                        "snippet": "Fire Safety NOC must remain valid on the date of submission.",
+                    }
+                ],
+                "answer_source": "template",
+                "llm_model": None,
+                "fallback_reason": "no_api_key_configured",
+                "officer_id": f"{role}_demo",
+                "role": role,
+            },
+            None,
+        ),
     )
     monkeypatch.setattr(
         api_client,
@@ -158,6 +205,7 @@ def test_streamlit_app_smoke(monkeypatch):
     for target_page in (
         "Applications",
         "Application Detail",
+        "Officer Agent",
         "Alerts",
         "Audit Trail",
         "Ask the Handbook",
@@ -243,3 +291,58 @@ def test_streamlit_roles_and_expired_token(monkeypatch):
         "API is offline. Start the backend (see README: Local quick start)" in err.value
         for err in at_off.sidebar.error
     )
+
+
+def test_streamlit_application_detail_table_and_officer_agent_chat(monkeypatch):
+    _mock_api(monkeypatch, role="officer")
+
+    at = AppTest.from_file(APP_PATH, default_timeout=10)
+    at.session_state["auth_token"] = "mock.jwt.token"
+    at.session_state["auth_user"] = {"username": "officer1", "role": "officer", "institution_id": None}
+    at.run()
+    assert not at.exception
+
+    # Application Detail: uses Field | Value table with "Not found" for null values, no raw st.json
+    at.sidebar.radio[0].set_value("Application Detail").run()
+    assert not at.exception
+    assert len(at.json) == 0
+    assert len(at.dataframe) >= 1
+    fields_df = at.dataframe[0].value
+    assert list(fields_df.columns) == ["Field", "Value"]
+    assert "Not found" in fields_df["Value"].tolist()
+
+    # Officer Agent page renders chat, answer source, citations with page numbers, tools in expander
+    at.sidebar.radio[0].set_value("Officer Agent").run()
+    assert not at.exception
+    assert any(sub.value == "Officer Agent" for sub in at.subheader)
+    assert "Officer Agent" in list(at.sidebar.radio[0].options)
+
+    at.chat_input[0].set_value("Why is it flagged and what does the handbook say?").run()
+    assert not at.exception
+    assert len(at.session_state["agent_chat_history"]) == 1
+    markdown_text = "\n".join(el.value for el in at.markdown)
+    caption_text = "\n".join(el.value for el in at.caption)
+    assert "Page 72" in markdown_text
+    assert "get_application_detail" in markdown_text
+    assert "Template" in caption_text
+
+    # Changing institution clears chat history
+    at.selectbox(key="agent_institution_select").set_value("SYN-0006").run()
+    assert not at.exception
+    assert at.session_state["agent_chat_history"] == []
+
+    # Send another question, then change dataset -> clears chat history
+    at.chat_input[0].set_value("What should I check next?").run()
+    assert len(at.session_state["agent_chat_history"]) == 1
+    at.sidebar.selectbox[0].set_value("noisy").run()
+    assert not at.exception
+    assert at.session_state["agent_chat_history"] == []
+
+    # Send another question, then Logout -> clears chat history
+    at.chat_input[0].set_value("What documents are expired?").run()
+    assert len(at.session_state["agent_chat_history"]) == 1
+    logout_btn = [b for b in at.sidebar.button if b.label == "Logout"][0]
+    logout_btn.click().run()
+    assert not at.exception
+    assert "agent_chat_history" not in at.session_state
+    assert "agent_chat_context" not in at.session_state
