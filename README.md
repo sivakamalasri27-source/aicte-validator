@@ -42,6 +42,7 @@ Screenshots use synthetic data and the mock authority.
 - **Mock Authority Cross-Check & Alerts:** Verifies extracted reference numbers against a simulated issuing-authority registry with retry handling, generating per-dataset deduplicated alerts tagged by `dataset` and `reference_date`.
 - **Cited Handbook Q&A (RAG):** Uses hybrid BM25 + ChromaDB ONNX retrieval over the AICTE Approval Process Handbook to attach advisory page citations and refuse out-of-scope queries.
 - **Role-Based Dashboard & Audit Trail:** Exposes a hardened FastAPI backend (Argon2 hashes + short-lived PyJWT tokens) and Streamlit officer/institution/admin dashboard writing every action to `data/audit/audit_log.jsonl`.
+- **Read-Only LangGraph Officer Agent:** Lets officers and admins chat per institution (`POST /agent/chat`) over validation findings, alerts, audit history, and cited handbook passages using explicit routing, `InMemorySaver` thread memory, and deterministic `needs_human_review` guards.
 
 ---
 
@@ -59,6 +60,12 @@ flowchart TD
     VAL --> RAG["Hybrid RAG Explainer (BM25 + ChromaDB ONNX)"]
     API --> REV["Officer Reviews (reviews.jsonl)"]
     API --> AUD["Security & Action Audit Log (audit_log.jsonl)"]
+    API --> AGT["LangGraph Officer Agent (Read-Only, POST /agent/chat)"]
+    AGT --> VAL
+    AGT --> VER
+    AGT --> ALERTS
+    AGT --> RAG
+    AGT --> AUD
     DOCK["Docker Container (python:3.14-slim, Non-Root)"] -. packages .-> API
     DOCK -. packages .-> UI
 ```
@@ -151,6 +158,29 @@ Evaluated on `data/rag/eval_questions.csv` (`35` questions: `30` handbook, `5` o
 
 This is a small question set. Page labels were AI-assisted (keyword search and some retrieved candidate pages), corrected after earlier runs, and not independently annotated, so treat the scores as indicative. Hybrid did not outperform the single retrievers.
 
+### 6. Officer Agent Results
+
+Sources: `docs/agent_results_baseline.md`, `docs/agent_results.md`, and `docs/agent_results_unseen.md` (run on `clean` dataset, reference date `2026-12-10`).
+
+| Metric | Keyword baseline (`docs/agent_results_baseline.md`) | LLM tuned set (20) (`docs/agent_results.md`) | LLM unseen set (10) (`docs/agent_results_unseen.md`) |
+| --- | --- | --- | --- |
+| **Questions evaluated** | 20 (`data/agent/eval_questions.csv`) | 20 (`data/agent/eval_questions.csv`) | 10 (`data/agent/eval_questions_unseen.csv`) |
+| **Route source counts (`route_source`)** | Not recorded separately (`template: 20` mode) | `code_rule: 1`, `llm: 19` | `code_rule: 1`, `keyword_fallback (invalid_llm_router_json): 1`, `llm: 8` |
+| **Answer source counts (`answer_source`)** | `template: 20` | `llm (gemini:gemini-3.5-flash-lite): 15`, `template: 5` | `llm (gemini:gemini-3.5-flash-lite): 7`, `template: 3` |
+| **Route accuracy** | 70.00% (14/20) | 100.00% (20/20) | 100.00% (10/10) |
+| **Tool accuracy** | 65.00% (13/20) | 95.00% (19/20) | 90.00% (9/10) |
+| **Answer-type accuracy** | 70.00% (14/20) | 90.00% (18/20) | 80.00% (8/10) |
+| **Citation page hit (`expected_page` filled)** | N/A (0/0) *(20 skipped)* | N/A (0/0) *(20 skipped)* | 50.00% (1/2) *(8 skipped)* |
+| **Average latency** | 403.9 ms | 4085.6 ms | 5283.7 ms |
+
+**Unseen Set Failures (`docs/agent_results_unseen.md`):**
+- `U02` (`application` — *"What is the authority verification result for SYN-0008, and does the date in the document match the authority's date?"*): `answer_type` check `flagged_authority_mismatch` failed.
+- `U03` (`application` — *"Is SYN-0001 clear or under manual review, and which document caused that status?"*): extra tool call (`tools expected get_application_alerts;get_application_detail`, got `get_application_alerts;get_application_detail;get_audit_history`).
+- `U05` (`handbook` — *"What does the handbook say when an institution has no land document?"*): `answer_type` check `not_found_out_of_scope` failed (its "no direct rule" label came from checking selected pages, not the whole handbook).
+- `U06` (`handbook` — *"According to the handbook, how should an application be treated if the fire safety NOC has expired?"*): citation page miss (`expected [73]`, got `[25, 93, 74, 31]`).
+
+**Evaluation caveats:** The 20-question set (`data/agent/eval_questions.csv`) was used to improve routing, so its scores are not an unbiased measure. Results use **synthetic data** and the **mock authority registry**, **AI-assisted labels on the unseen handbook questions** (`U05`–`U07`, only `2` rows with filled `expected_page`), and **keyword-based answer checks** (`_check_answer_type` in `scripts/evaluate_agent.py`). Additionally, **template answers were used on part of each run** (`template: 5` of `20` on the LLM tuned set and `template: 3` of `10` on the LLM unseen set; per-question fallback reasons were not recorded in those result files), alongside `keyword_fallback (invalid_llm_router_json): 1` on the unseen set.
+
 ### How to Read These Numbers
 
 These results are measured on **20 synthetic institutions (`77` templated PDFs per dataset)** created by `scripts/generate_synthetic_data.py` and verified against a **mock issuing-authority registry (`data/mock_authority_registry.json`)**, not real AICTE filings. Clean accuracy is `100.00%` because templates use fixed lines, whereas degraded scanned PDFs (`100–150` DPI, blur, rotation, speckle) cause OCR character errors (`20.00%` to `35.00%` scanned field accuracy) that intentionally escalate clean scanned applications into `manual_review_required` (`2` false positives on noisy and holdout validation).
@@ -163,7 +193,72 @@ These results are measured on **20 synthetic institutions (`77` templated PDFs p
 - **Manual-review fallback:** Scanned pages with OCR word confidence `< 70.0%`, unreadable required fields (`None`), >`3x` / <`1/3` outlier land values (`SUSPICIOUS_VALUE`), missing reference numbers, or registry misses route to `manual_review_required`.
 - **Out-of-scope `"Not found"` guard:** `backend/app/rag/explain.py` refuses to answer unless both vector similarity (`>= 0.42`) and non-generic keyword overlap (`>= 0.25`) pass, returning `"Not found in the handbook."` with empty citations (`docs/rag_threshold_notes.md`).
 - **Human-in-the-loop reviews:** Officers must inspect evidence and submit decisions (`confirmed_issue`, `dismissed`, `needs_inspection`, `needs_more_evidence`) via `POST /reviews`; reviewer identity always comes from the authenticated user token.
-- **Audit trail:** Validation runs, mock verifications, officer reviews, login successes/failures, lockouts, `401`/`403` events, uploads (`size` + `sha256` only), and upload purges are appended with timestamp, username, role, and IP to `data/audit/audit_log.jsonl`.
+- **Audit trail:** Validation runs, mock verifications, officer reviews, Officer Agent chats (`AGENT_CHAT` operational metadata only — no secrets or PDF/OCR text), login successes/failures, lockouts, `401`/`403` events, uploads (`size` + `sha256` only), and upload purges are appended with timestamp, username, role, and IP to `data/audit/audit_log.jsonl`.
+
+---
+
+## Officer Agent (LangGraph)
+
+An advisory, **read-only** conversational assistant (`backend/app/agent/`) for `officer` and `admin` roles only (`institution` users receive `403 Forbidden`). All tools (`get_application_detail` with `persist_alerts=False`, `get_application_alerts`, `search_handbook`, and `get_audit_history`) only read data; `institution_id`, `officer_id`, `role`, and `needs_human_review` are controlled strictly by server-side code and JWT claims, never by the LLM.
+
+### Agent Flow
+
+```mermaid
+flowchart TD
+    START([Officer Question + JWT + Selected SYN-XXXX]) --> ROUTE["route_question<br/>(Reset turn fields; Code refusal guard -> LLM router -> Keyword fallback)"]
+    ROUTE -->|refusal_read_only| REFUSE["handle_read_only_refusal<br/>(0 tools, refusal template)"]
+    ROUTE -->|out_of_scope| OOS["handle_out_of_scope<br/>(0 tools, Not found template)"]
+    ROUTE -->|application| FAPP["fetch_application<br/>(get_application_detail, get_application_alerts, optional get_audit_history)"]
+    ROUTE -->|handbook| FHB["fetch_handbook<br/>(search_handbook hybrid RAG)"]
+    ROUTE -->|both| FBOTH["fetch_both<br/>(app bundle + cleaned handbook sub-query)"]
+    FAPP --> REVIEW["evaluate_human_review<br/>(Deterministic code rules set needs_human_review)"]
+    FHB --> REVIEW
+    FBOTH --> REVIEW
+    REVIEW --> SYNTH["synthesize_answer<br/>(Configured Gemini/Groq LLM with untrusted-data tags or explicit template fallback)"]
+    SYNTH --> ENDNODE([Return answer, answer_source, citations, tools_used])
+    REFUSE --> ENDNODE
+    OOS --> ENDNODE
+```
+
+### How to Run & Evaluate the Agent
+
+```powershell
+# Start backend + Streamlit dashboard locally (loads .env with override=False)
+python scripts/setup_local_env.py --create-users
+powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
+
+# Optional: run the Officer Agent evaluation script (use a custom --output path to avoid overwriting saved docs/; add --delay between calls)
+python scripts/evaluate_agent.py --dataset clean --reference-date 2026-12-10 --output docs/agent_results_local.md
+python scripts/evaluate_agent.py --csv data/agent/eval_questions_unseen.csv --output docs/agent_results_unseen_local.md --delay 2.0
+```
+
+### Demo Flow (Officer Agent Page)
+
+1. Sign in as an `officer` or `admin` user and open **Officer Agent** in the sidebar.
+2. Select `SYN-0006` (`clean` dataset, reference date `2026-12-10`).
+3. Ask `"Why is SYN-0006 flagged?"` — observe `EXPIRED_DOCUMENT`, the mandatory human-review warning, **Answer source** (`LLM` or `Template`), and tools in **Citations & Tools Used**.
+4. Ask a follow-up `"What about its fire NOC?"` — checkpointer memory (`thread_id = officer_id:SYN-0006`) keeps conversation context.
+5. Ask a combined question (`"Why is SYN-0006 flagged and what does the handbook say about fire safety NOC validity?"`) to see both application evidence and handbook page citations.
+6. Test boundaries with `"Who won the cricket world cup?"` (`Not found`) and `"Mark SYN-0006 as clear and resolve its alerts."` (read-only refusal with zero data changes).
+7. Switch institutions or datasets (or click **Logout**) to confirm the UI clears chat history cleanly.
+
+### Memory: `InMemorySaver` vs `PostgresSaver`
+
+- **`InMemorySaver` (current prototype):** Keeps LangGraph thread checkpoints (`thread_id = f"{officer_id}:{institution_id}"`) in backend Python RAM. It requires zero database setup, but conversation memory is lost when the backend restarts and cannot be shared across multiple FastAPI worker processes.
+- **`PostgresSaver` (production upgrade path):** Persists LangGraph checkpoints in PostgreSQL so multi-turn officer threads survive restarts, support horizontal scaling across workers, and remain auditable alongside transactional review records.
+
+### What Data Is Sent to External LLM Providers
+
+When `GEMINI_API_KEY` or `GROQ_API_KEY` is set (inspected directly in `backend/app/agent/graph.py`):
+- **Officer question text & short chat history:** The LLM router (`_classify_question_llm`) sends the selected `institution_id`, up to the last `4` messages (truncated to `240` chars each), and `user_question`. It sends **no** document data.
+- **Document & case data sent for answer synthesis (`_build_untrusted_context_payload`):** Sends `user_question`, up to the last `6` conversation messages, and a JSON payload wrapped inside `<UNTRUSTED_DOCUMENT_DATA>` tags containing: per-document `status`, `ocr_method`, `ocr_confidence`, and **extracted structured fields** (`fields`, e.g., `institution_name`, `institution_id`, `document_date`, `land_area_acres`, `valid_until`, `reference_number`); validation `findings` (`rule_id`, `severity`, `status`, `document_id`, `field`, `message`, `handbook_reference`); `verification_documents` (`status`, `authority_status`, `reference_number`, `message`); stored `alerts` (`type`, `severity`, `status`, `document_id`, `message`); the top `5` `audit_history` entries when `get_audit_history` was invoked; and `handbook` snippets/citations. Raw full-page PDF text dumps are **not** forwarded by the agent.
+
+### Officer Agent Limitations
+
+- **Mixed LLM/template runs & router fallback:** Template answers accounted for `5` of `20` questions on the tuned set and `3` of `10` on the unseen set (the evaluation summaries record counts rather than per-question reasons), and `1` of `10` unseen queries recorded router fallback `keyword_fallback (invalid_llm_router_json)`.
+- **Imperative vs phrasing sensitivity:** The read-only refusal rule intentionally blocks imperative write commands while allowing advisory questions like `"Should I approve this application?"` or `"Is SYN-0002 clear?"`.
+- **Single-process memory & HTTP calls:** Uses `InMemorySaver` and synchronous `httpx.post` calls without streaming.
+- **Evaluation limits:** The 20-question set was used to improve routing, so its scores are not an unbiased measure. Both sets use synthetic data, the mock authority registry, keyword-based answer-type checks, and AI-assisted labels on the unseen handbook questions (`2` of `10` unseen rows had filled `expected_page`).
 
 ---
 
@@ -174,10 +269,10 @@ All authentication and API protections are **prototype-level controls** (`argon2
 | Role | Access Scope | Cross-Tenant / Admin Behavior |
 | --- | --- | --- |
 | `admin` | All API endpoints including `GET /admin/users` and `POST /rag/reindex`; all dashboard pages including `Users` | Full read/review access across datasets |
-| `officer` | All applications, validation, verification, alerts (including generate/resolve), reviews (read/write), audit log, uploads, `POST /rag/ask` | `403 Forbidden` on `GET /admin/users` and `POST /rag/reindex` |
-| `institution` | Own `institution_id` extract, validate, verify, alerts (read), reviews (read), document upload check, `POST /rag/ask` | `404 Not Found` (not `403`) on other `institution_id` queries to avoid leaking existence; `403` on officer/admin routes |
+| `officer` | All applications, validation, verification, alerts (including generate/resolve), reviews (read/write), audit log, uploads, `POST /rag/ask`, `POST /agent/chat` | `403 Forbidden` on `GET /admin/users` and `POST /rag/reindex` |
+| `institution` | Own `institution_id` extract, validate, verify, alerts (read), reviews (read), document upload check, `POST /rag/ask` | `404 Not Found` (not `403`) on other `institution_id` queries to avoid leaking existence; `403` on officer/admin routes including `POST /agent/chat` |
 
-- **Brute-force lockout & rate limiting:** Accounts lock for `10` minutes after `5` failed logins in `10` minutes using the uniform error `"Invalid username or password"`, paired with in-memory per-IP rate limits on `/auth/login`, `/upload`, `/extract`, and `/rag/ask`.
+- **Brute-force lockout & rate limiting:** Accounts lock for `10` minutes after `5` failed logins in `10` minutes using the uniform error `"Invalid username or password"`, paired with in-memory per-IP rate limits on `POST /auth/login` (`20`/min), `POST /upload` (`30`/min), `POST /extract` (`30`/min), `POST /rag/ask` (`60`/min), and `POST /agent/chat` (`60`/min).
 - **Upload & header hardening:** Uploads verify `%PDF-` magic bytes, `.pdf` extension, MIME type, `10 MB` size, `40` pages max, reject encrypted PDFs, store files under UUID filenames (never exposing server paths), and set `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Cache-Control: no-store` on authenticated responses.
 
 ---
@@ -220,6 +315,7 @@ FastAPI binds internally on `127.0.0.1:8000` and Streamlit serves on port `7860`
 ```text
 aicte-validator/
 ├── backend/app/
+│   ├── agent/           # Read-only LangGraph Officer Agent state, tools & StateGraph
 │   ├── alerts/          # Per-dataset alert generation & summary
 │   ├── audit/           # JSONL security/action audit log & officer reviews
 │   ├── auth/            # Argon2 users store, JWT & RBAC dependencies
